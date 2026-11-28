@@ -22,6 +22,8 @@ const approved = {
     '4000ef5fd3b376c0d70d91d51aab637e85c1375f89afe6ce143b668067e11120',
     // Source PR #265 DEV only: exact 0051 additive migration guard; artifact 15278071064.
     '946682433ffd9b528a0e4f808aa6a0f391672b18e2758e2ceba64526d9888392',
+    // Source PR #267 DEV only: proposed exact 0052 additive migration guard, independent artifact review required.
+    '25c5d938a5902965a430bac45da4d0328d0f6fb8b36157ef32c171d50221b068',
   ],
   prod: [
     '688c83854902ac52c30503d4e8dabf880dbbf87ac84950b3882ba5c99450d150',

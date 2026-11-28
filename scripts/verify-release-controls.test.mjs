@@ -67,3 +67,18 @@ test('admits exactly the reviewed 0051 control set in DEV, not PROD', () => {
   }
   assert.throws(() => verifyReleaseControls([...current, file('api/scripts/unreviewed.mjs')], 'dev'), /independent review/);
 });
+
+// Candidate reconstructed from approved 0051 control metadata and exact source SHA 9b576f0d366303d184eefe6b9325afd9c9840718.
+test('admits the exact 0052 control set in DEV, not PROD', () => {
+  const candidate = deletionDispatchControls.map(f => f.path === 'api/scripts/reviewed-additive-migrations.mjs'
+    ? {...f, sha256: 'dea1061cf3c70b56fd75a837904141db926c08e20bd28e6fd84bc99cb57b87d5'} : f);
+  assert.equal(releaseControlFingerprint(candidate, 'dev'), '25c5d938a5902965a430bac45da4d0328d0f6fb8b36157ef32c171d50221b068');
+  assert.doesNotThrow(() => verifyReleaseControls(deletionDispatchControls, 'dev'));
+  assert.doesNotThrow(() => verifyReleaseControls(candidate, 'dev'));
+  assert.throws(() => verifyReleaseControls(candidate, 'prod'), /independent review/);
+  for (const original of candidate) {
+    assert.throws(() => verifyReleaseControls(candidate.map(f => f === original ? {...f, sha256: '0'.repeat(64)} : f), 'dev'), /independent review/, original.path);
+    assert.throws(() => verifyReleaseControls(candidate.filter(f => f !== original), 'dev'), /independent review/, original.path);
+  }
+  assert.throws(() => verifyReleaseControls([...candidate, file('api/scripts/unreviewed.mjs')], 'dev'), /independent review/);
+});
