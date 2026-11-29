@@ -82,3 +82,26 @@ test('admits the exact 0052 control set in DEV, not PROD', () => {
   }
   assert.throws(() => verifyReleaseControls([...candidate, file('api/scripts/unreviewed.mjs')], 'dev'), /independent review/);
 });
+
+ 
+// Only path/hash metadata; source PR #267 head 966d0439cca8c2b2415673a8689e40318dbc0014.
+test('admits only the exact reviewed 0052 production control set', () => {
+  const candidate = deletionDispatchControls.map(f => {
+    if (f.path === 'api/scripts/reviewed-additive-migrations.mjs') return {...f, sha256: 'dea1061cf3c70b56fd75a837904141db926c08e20bd28e6fd84bc99cb57b87d5'};
+    if (f.path === 'firebase.json') return {...f, sha256: 'c126e972f8e9cbbdbada0bf53b678a39fd2ac2d12f0af04a263d7214c1f68fe0'};
+    return f;
+  }).concat(file('firebase.site.prod.json', '0afdf3bb6fd56d45bf826b9217c84cc8e0517638900b1499e4da7043d42a54fb'));
+  const prior = candidate.map(f => f.path === 'api/scripts/reviewed-additive-migrations.mjs'
+    ? {...f, sha256: '29ee5eca4dc92bb190ce134fd72e5958b5fe3ecd2ff83b3d82462e789270649f'} : f);
+  assert.equal(candidate.length, 26);
+  assert.equal(releaseControlFingerprint(prior, 'prod'), '91da2268789961837d72c3b5746bc7a414f9a1e7b6408924f22e63a8d20ff4e9');
+  assert.doesNotThrow(() => verifyReleaseControls(prior, 'prod'));
+  assert.equal(releaseControlFingerprint(candidate, 'prod'), 'fce5965aab0d7c9cd88ed9379a59eb4514bf04299083b4500b195860b7b6fa40');
+  assert.doesNotThrow(() => verifyReleaseControls(candidate, 'prod'));
+  assert.throws(() => verifyReleaseControls(candidate, 'dev'), /Unexpected file/);
+  for (const original of candidate) {
+    assert.throws(() => verifyReleaseControls(candidate.map(f => f === original ? {...f, sha256: '0'.repeat(64)} : f), 'prod'), /independent review/, original.path);
+    assert.throws(() => verifyReleaseControls(candidate.filter(f => f !== original), 'prod'), /independent review/, original.path);
+  }
+  assert.throws(() => verifyReleaseControls([...candidate, file('api/scripts/unreviewed.mjs')], 'prod'), /independent review/);
+});
