@@ -9,6 +9,9 @@ export async function selectCandidate(api,verify=verifyBackofficeRelease){
  const runs=await api('/actions/workflows/434837842/runs?branch=master&event=push&head_sha='+sha+'&per_page=10');
  const run=runs.workflow_runs?.find(x=>x.head_sha===sha&&x.head_branch==='master'&&x.event==='push');
  if(!run||run.status!=='completed'||run.conclusion!=='success')return null;
+ const {artifacts}=await api('/actions/runs/'+run.id+'/artifacts?per_page=100');
+ const matches=artifacts?.filter(a=>a.name==='roteiva-backoffice-dev-'+sha)??[];
+ if(matches.length===0||matches.length===1&&matches[0].expired===true)return null;
  return verify({api,sha,target:'dev',runId:run.id,prNumber:''});
 }
 export async function needsPublication(api,candidate){
@@ -35,7 +38,7 @@ async function main(){
   appendFileSync(output,'ready='+required+'\n');console.log(required?'New verified DEV artifact':'DEV already serves this artifact; no publication');return;
  }
  const c=await selectCandidate(req(root,gh));
- if(!c){appendFileSync(output,'ready=false\n');console.log('Current master has no successful CI yet');return}
+ if(!c){appendFileSync(output,'ready=false\n');console.log('Current master has no available successful CI artifact; leave DEV unchanged');return}
  appendFileSync(output,'ready=true\nsha='+c.sha+'\nrun_id='+c.runId+'\nartifact_id='+c.artifactId+'\nzip_digest='+c.zipDigest+'\n');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(e=>{console.error(e.message);process.exitCode=1});
