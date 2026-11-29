@@ -43,6 +43,8 @@ const approved = {
     '5ecfc89583fc226d5ab312b70c830b7ec917f70ae89c83d7b72b0c66959f7568',
     // Source PR #262: exact reviewed 0050 additive migration guard, production package.
     '91da2268789961837d72c3b5746bc7a414f9a1e7b6408924f22e63a8d20ff4e9',
+    // Source PR #267: exact PROD control set for additive dispatch and circuit migrations 0051/0052.
+    'fce5965aab0d7c9cd88ed9379a59eb4514bf04299083b4500b195860b7b6fa40',
   ],
 };
 
