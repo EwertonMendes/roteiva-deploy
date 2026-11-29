@@ -24,6 +24,8 @@ const approved = {
     '946682433ffd9b528a0e4f808aa6a0f391672b18e2758e2ceba64526d9888392',
     // Source PR #267 DEV only: proposed exact 0052 additive migration guard, independent artifact review required.
     '25c5d938a5902965a430bac45da4d0328d0f6fb8b36157ef32c171d50221b068',
+    // DEV-only: Web PR #268, private artifact 15324930435; exact four Backoffice Access vars.
+    '7edda5d6d1c03f61a36af90ac587b7f6e68d55124e1af091b4f558973b76a778',
   ],
   prod: [
     '688c83854902ac52c30503d4e8dabf880dbbf87ac84950b3882ba5c99450d150',
