@@ -17,9 +17,10 @@ export function validateProdAccess(c,app,policies,provider,organization){
  check(organization.auth_domain===new URL(c.issuer).hostname,'Wrong PROD Access issuer');
  check(app.id===c.app&&app.type==='self_hosted'&&app.aud===c.audience&&app.domain===host&&app.destinations?.length===1&&app.destinations[0].type==='public'&&app.destinations[0].uri===host,'Wrong PROD Access destination');
  check(app.allowed_idps?.length===1&&app.allowed_idps[0]===c.google&&provider.id===c.google&&provider.type==='google'&&provider.config?.pkce_enabled===true&&app.session_duration==='1h'&&app.http_only_cookie_attribute===true,'Wrong PROD Access identity/session');
- check(app.mfa_config?.mfa_disabled===false&&app.mfa_config.session_duration==='0m'&&app.mfa_config.allowed_authenticators?.length,'PROD application MFA required');
+ // Owner explicitly opted out of additional Cloudflare application MFA in PROD.
+ check(app.mfa_config?.mfa_disabled===true,'Unexpected PROD application MFA policy');
  const [policy]=policies;
- check(policies.length===1&&policy.decision==='allow'&&policy.include?.length===1&&Object.keys(policy.include[0]).length===1&&policy.include[0].email?.email===email&&!policy.exclude?.length&&!policy.require?.length&&policy.mfa_config?.mfa_disabled!==true,'Unexpected PROD Access policy');
+ check(policies.length===1&&policy.decision==='allow'&&policy.include?.length===1&&Object.keys(policy.include[0]).length===1&&policy.include[0].email?.email===email&&!policy.exclude?.length&&!policy.require?.length,'Unexpected PROD Access policy');
 }
 export function deployConfig(sha,c){
  check(shaPattern.test(sha),'Invalid source SHA');

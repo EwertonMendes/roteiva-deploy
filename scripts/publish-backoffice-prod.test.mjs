@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readProdIdentity,validateProdAccess,deployConfig,validateDomains} from './publish-backoffice-prod.mjs';
 const env={BACKOFFICE_PROD_ACCESS_ISSUER:'https://prod-example.cloudflareaccess.com',BACKOFFICE_PROD_ACCESS_AUDIENCE:'a'.repeat(64),BACKOFFICE_PROD_ACCESS_APP_ID:'11111111-1111-1111-1111-111111111111',BACKOFFICE_PROD_GOOGLE_ID:'22222222-2222-2222-2222-222222222222'};
 const c=readProdIdentity(env),host='backoffice.roteiva.com';
-const app={id:c.app,type:'self_hosted',aud:c.audience,domain:host,destinations:[{type:'public',uri:host}],allowed_idps:[c.google],session_duration:'1h',http_only_cookie_attribute:true,mfa_config:{mfa_disabled:false,session_duration:'0m',allowed_authenticators:['totp']}};
+const app={id:c.app,type:'self_hosted',aud:c.audience,domain:host,destinations:[{type:'public',uri:host}],allowed_idps:[c.google],session_duration:'1h',http_only_cookie_attribute:true,mfa_config:{mfa_disabled:true}};
 const policy={decision:'allow',include:[{email:{email:'ewertonmendes9@gmail.com'}}]};
 const provider={id:c.google,type:'google',config:{pkce_enabled:true}};
 const org={auth_domain:'prod-example.cloudflareaccess.com'};
@@ -12,7 +12,7 @@ test('PROD rejects reused DEV Access identity and requires its own settings',()=
  assert.throws(()=>readProdIdentity({...env,BACKOFFICE_PROD_ACCESS_ISSUER:'https://weathered-math-662c.cloudflareaccess.com'}));
  assert.throws(()=>readProdIdentity({...env,BACKOFFICE_PROD_ACCESS_AUDIENCE:'4b36e450aa850a589a957adc7fa332869a787ca95faaf06f70089a537e75b59e'}));
  assert.doesNotThrow(()=>validateProdAccess(c,app,[policy],provider,org));
- assert.throws(()=>validateProdAccess(c,{...app,mfa_config:{mfa_disabled:true}},[policy],provider,org));
+ assert.throws(()=>validateProdAccess(c,{...app,mfa_config:{mfa_disabled:false}},[policy],provider,org));
  assert.throws(()=>validateProdAccess(c,app,[policy,{decision:'bypass'}],provider,org));
  assert.throws(()=>validateProdAccess(c,app,[{...policy,include:[{email_domain:{domain:'gmail.com'}}]}],provider,org));
 });
