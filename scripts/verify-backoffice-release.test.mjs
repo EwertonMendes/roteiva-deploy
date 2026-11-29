@@ -1,8 +1,14 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import {verifyBackofficeRelease,verifyManifest} from './verify-backoffice-release.mjs';
+import {test} from 'node:test';import assert from 'node:assert/strict';import {verifyBackofficeRelease,verifyManifest,readBoundedZip} from './verify-backoffice-release.mjs';
 const sha='a'.repeat(40),sourceId=1476869792,workflowId=434837842;
 const files=['worker.js','package.json','package-lock.json','wrangler.jsonc','dist/index.html'].map(path=>({path,size:1,sha256:'b'.repeat(64)}));
 const manifest={source:'EwertonMendes/roteiva-backoffice',sourceRepositoryId:sourceId,sourceSha:sha,target:'dev',files};
 test('manifest target, file list and hashes must match',()=>{assert.match(verifyManifest(manifest,files,{sha,target:'dev'}),/^[a-f0-9]{64}$/);assert.throws(()=>verifyManifest(manifest,files,{sha,target:'prod'}));assert.throws(()=>verifyManifest(manifest,[...files.slice(0,-1),{...files.at(-1),sha256:'c'.repeat(64)}],{sha,target:'dev'}))});
+test('artifact download is bounded before transfer and while reading a body',async()=>{
+ assert.equal((await readBoundedZip(new Response('private archive'))).toString(),'private archive');
+ await assert.rejects(readBoundedZip(new Response('x',{headers:{'content-length':'50000001'}})),/size limit/);
+ const oversized=new ReadableStream({start(controller){const chunk=new Uint8Array(10_000_000);for(let i=0;i<6;i++)controller.enqueue(chunk);controller.close()}});
+ await assert.rejects(readBoundedZip(new Response(oversized)),/size limit/);
+});
 test('PR artifact is DEV only, checked against private source and exact head',async()=>{
  const pr={state:'open',head:{ref:'feature',sha,repo:{id:sourceId}},base:{ref:'master',repo:{id:sourceId}}};
  const api=async path=>({

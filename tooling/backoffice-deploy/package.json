@@ -1,0 +1,7 @@
+{
+  "name": "roteiva-backoffice-deploy-tooling",
+  "private": true,
+  "devDependencies": {
+    "wrangler": "4.151.1"
+  }
+}

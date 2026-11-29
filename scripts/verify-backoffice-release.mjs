@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync,mkdirSync,readFileSync,readdirSync,lstatSync,writeFileSync,rmSync,appendFileSync} from 'node:fs';
+import {cpSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,lstatSync,writeFileSync,rmSync,appendFileSync} from 'node:fs';
 import {join,relative} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 const SOURCE='EwertonMendes/roteiva-backoffice',SOURCE_ID=1476869792,OWNER_ID=33728924,WORKFLOW_ID=434837842,WORKFLOW_PATH='.github/workflows/ci.yml';
 const REVIEWED_WORKFLOW_BLOBS=new Set(['5dda32b267736497db563112d1943e173f6a0958']);
 const hash=data=>createHash('sha256').update(data).digest('hex');
+const MAX_ZIP_BYTES=50_000_000;
+const extractor=fileURLToPath(new URL('./extract-backoffice-release.py',import.meta.url));
+const REVIEWED_DEV_CONTROLS=new Set(['387146fb3009da5d2fca859cc63c373cc67700b981b4b9d3837440c7140012d8']);
 const requireThat=(condition,message)=>{if(!condition)throw Error(message)};
 export async function verifyBackofficeRelease({api,sha,target,runId,prNumber}){
  requireThat(/^[a-f0-9]{40}$/.test(sha??'')&&['dev','prod'].includes(target)&&/^[1-9][0-9]*$/.test(String(runId)),'Invalid release selector');
@@ -58,23 +61,18 @@ export function verifyManifest(manifest,observed,receipt){
  const controls=observed.filter(x=>['package.json','package-lock.json','wrangler.jsonc'].includes(x.path)).sort((a,b)=>a.path.localeCompare(b.path));
  return hash(JSON.stringify(controls.map(x=>[x.path,x.sha256])));
 }
-function command(cmd,args){return execFileSync(cmd,args,{encoding:'utf8',maxBuffer:2_000_000,stdio:['ignore','pipe','pipe']})}
-export function verifyArchive(zipBytes,receipt,tmp){
- requireThat(zipBytes.length<=50_000_000&&'sha256:'+hash(zipBytes)===receipt.zipDigest,'Zip digest mismatch');
+export function verifyArchive(zipBytes,receipt,tmp,onVerified){
+ requireThat(['dev','prod'].includes(receipt.target),'Unexpected archive target');
+ requireThat(zipBytes.length<=MAX_ZIP_BYTES&&'sha256:'+hash(zipBytes)===receipt.zipDigest,'Zip digest mismatch');
  const dir=mkdtempSync(join(tmp,'backoffice-release-'));
  try{
    const zip=join(dir,'artifact.zip');writeFileSync(zip,zipBytes,{mode:0o600});
-   const expected='backoffice-'+receipt.target+'.tar.gz';
-   requireThat(command('unzip',['-Z1',zip]).trim()===expected,'Unexpected ZIP member');
-   command('unzip',['-qq',zip,'-d',dir]);
-   const archive=join(dir,expected);
-   const types=command('tar',['-tvzf',archive]).split('\n').filter(Boolean);
-   requireThat(types.length<600&&types.every(x=>['-','d'].includes(x[0])),'Invalid archive entry type');
-   const names=command('tar',['-tzf',archive]).split('\n').filter(Boolean);
-   requireThat(names.length===types.length&&new Set(names).size===names.length,'Duplicate archive entry');
-   for(const name of names)requireThat(!name.startsWith('/')&&!name.includes('\\')&&!name.split('/').includes('..')&&!/[\u0000-\u001f]/.test(name),'Unsafe tar member');
    const payload=join(dir,'payload');mkdirSync(payload);
-   command('tar',['-xzf',archive,'--no-same-owner','--no-same-permissions','-C',payload]);
+   try{
+     execFileSync(process.platform==='win32'?'python':'python3',['-I',extractor,zip,receipt.target,payload],{stdio:'pipe',timeout:30_000});
+   }catch{
+     throw Error('Invalid Backoffice archive');
+   }
    const manifest=JSON.parse(readFileSync(join(payload,'manifest.json'),'utf8'));
    function walk(path){return readdirSync(path,{withFileTypes:true}).flatMap(item=>{
       const file=join(path,item.name),st=lstatSync(file);
@@ -82,10 +80,25 @@ export function verifyArchive(zipBytes,receipt,tmp){
       if(st.isDirectory())return walk(file);
       if(file===join(payload,'manifest.json'))return [];
       requireThat(st.size<=10_000_000,'File too large');
-      return [{path:relative(payload,file),size:st.size,sha256:hash(readFileSync(file))}];
+      return [{path:relative(payload,file).replaceAll('\\','/'),size:st.size,sha256:hash(readFileSync(file))}];
    })}
-   return verifyManifest(manifest,walk(payload),receipt);
+   const fingerprint=verifyManifest(manifest,walk(payload),receipt);
+   onVerified?.(payload,fingerprint);
+   return fingerprint;
  }finally{rmSync(dir,{recursive:true,force:true})}
+}
+export async function readBoundedZip(response){
+ requireThat(response.ok&&response.body,'Artifact download failed');
+ const length=Number(response.headers.get('content-length'));
+ requireThat(!length||length<=MAX_ZIP_BYTES,'Artifact download exceeds size limit');
+ const chunks=[];
+ let size=0;
+ for await(const chunk of response.body){
+   size+=chunk.byteLength;
+   requireThat(size<=MAX_ZIP_BYTES,'Artifact download exceeds size limit');
+   chunks.push(chunk);
+ }
+ return Buffer.concat(chunks,size);
 }
 async function main(){
  const token=process.env.BACKOFFICE_SOURCE_READ_TOKEN;
@@ -95,11 +108,21 @@ async function main(){
  const api=async path=>{const r=await fetch(root+path,{headers,redirect:'error',signal:AbortSignal.timeout(20_000)});if(!r.ok)throw Error('Source verification failed: HTTP '+r.status);return r.json()};
  const receipt=await verifyBackofficeRelease({api,sha:process.env.RELEASE_SHA,target:process.env.RELEASE_TARGET,runId:process.env.RELEASE_RUN_ID,prNumber:process.env.PR_NUMBER});
  const r=await fetch(root+'/actions/artifacts/'+receipt.artifactId+'/zip',{headers,redirect:'follow',signal:AbortSignal.timeout(90_000)});
- if(!r.ok)throw Error('Artifact download failed');
- const bytes=Buffer.from(await r.arrayBuffer());
- const controlFingerprint=verifyArchive(bytes,receipt,process.env.RUNNER_TEMP);
+ const bytes=await readBoundedZip(r);
+ const prepare=process.argv[2]==='--prepare-dev';
+ const controlFingerprint=verifyArchive(bytes,receipt,process.env.RUNNER_TEMP,prepare?(payload,fingerprint)=>{
+   requireThat(receipt.target==='dev'&&REVIEWED_DEV_CONTROLS.has(fingerprint),'DEV controls need independent controller review');
+   requireThat(receipt.zipDigest===process.env.VERIFIED_ZIP_DIGEST&&String(receipt.artifactId)===process.env.VERIFIED_ARTIFACT_ID,'Artifact changed after preflight');
+   const dir=join(process.env.RUNNER_TEMP,'backoffice-private-payload');
+   mkdirSync(dir,{mode:0o700});
+   cpSync(join(payload,'dist'),join(dir,'dist'),{recursive:true});
+   mkdirSync(join(dir,'worker'));
+   cpSync(join(payload,'worker.js'),join(dir,'worker','index.js'));
+   writeFileSync(join(dir,'receipt.json'),JSON.stringify({...receipt,controlFingerprint:fingerprint}),{mode:0o600});
+ }:undefined);
  const result={...receipt,controlFingerprint};
  console.log(JSON.stringify(result));
- if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,'Backoffice verified artifact: `'+receipt.sha+'` / '+receipt.target+'\n\nControl fingerprint: `'+controlFingerprint+'`\n\nVerification only; no deploy authorized.\n');
+ if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,'zip_digest='+receipt.zipDigest+'\nartifact_id='+receipt.artifactId+'\n');
+ if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,'Backoffice verified artifact: `'+receipt.sha+'` / '+receipt.target+'\n\nControl fingerprint: `'+controlFingerprint+'`\n');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(e=>{console.error(e.message);process.exitCode=1});

@@ -1,11 +1,19 @@
-# Backoffice release controller (initial verification)
+# Backoffice release controller
 
-Separate workflow, no modification to the existing Roteiva Web release route. The new workflow verifies private source repository ID, owner, exact master/PR SHA, independently pinned CI blob, successful validation job, target, artifact ID, GitHub SHA-256, safe archive types/paths and every file digest. It prints a deployment control fingerprint. **Verification only: no deploy job and no cloud secrets.**
+The Backoffice release workflow verifies the private repository, exact master or PR head, pinned CI blob, validation job, destination, artifact identity, ZIP digest and file manifest. Downloads are bounded to 50 MB and the expanded tar to 40 MB. The extractor accepts regular files under known paths and rejects links, duplicate paths and unexpected entries. The public controller logs release metadata and keeps the private payload on the hosted runner for the duration of the job.
 
-Before enabling deployment:
-1. Configure protected backoffice-source-read environment and fine-grained read-only token for the private backoffice repo (contents, pull requests, actions).
-2. Review source PR and CI, pin exact reviewed workflow blob and approved package/lock/config fingerprint for each target.
-3. Provision isolated Cloudflare Access (Google, exact owner allowlist, separate AUDs), verify DNS ownership, no alternate unprotected route, account IDs, and central RPC.
-4. Configure independent protected backoffice-cloudflare-development and backoffice-cloudflare-production environments. Never reuse broad source tokens; production requires owner approval and DEV receipt for exact SHA. Keep public controller free of private artifacts/logs.
-5. Extend controller with protected deployment job, downloading/re-verifying artifact after approval, validating reviewed config and binding, using a pinned Wrangler runtime and prebuilt bundle without executing arbitrary source scripts with cloud credentials. Gate on live Access policy, host and backend identity, validate unauthenticated denial and authorized synthetic DEV workflow. Do not auto-deploy PROD.
-6. Central backend Wrangler main changed by web PR 268; approve exact new web release-control fingerprint independently (do not relax existing gate).
+## DEV release
+
+- `backoffice-source-read` and `backoffice-cloudflare-development` accept the controller's `master` branch. Store a fine-grained `BACKOFFICE_SOURCE_READ_TOKEN` in both environments for the preflight and the verification after approval. Scope it to the private Backoffice repository, with Actions, Contents and Pull requests read access.
+- Set `CLOUDFLARE_API_TOKEN` in `backoffice-cloudflare-development`. Scope it to the DEV account for Worker publication and read access to account identity, routes, Access applications, IdPs and organization settings. The private source credentials and the Cloudflare token run in separate steps.
+- Publish the central API through the existing Web controller after independent review of the Web release-control fingerprint. Configure the dedicated Firebase Reader secret on that DEV Worker. Set `BACKOFFICE_DEV_CENTRAL_VERSION` to the reviewed and active version UUID in the protected Backoffice DEV environment.
+- Dispatch `backoffice-release.yml` on `master` with `operation=publish-dev`, `target=dev`, the exact release SHA, CI run ID, PR number when applicable and `confirmation=PUBLICAR BACKOFFICE DEV`. The publication uses the controller's own locked Wrangler and deploy configuration. It loads the prebuilt Worker and assets without installing private application dependencies.
+- The job validates the exact DEV account, central version, D1 binding identity and Access configuration. It verifies the deployed version and private binding and expects the Access challenge for the root, API and an asset. If postflight fails, it disables the DEV hostname and verifies that closure. Complete authenticated Google/MFA, synthetic user and logout checks before accepting the release.
+
+The DEV Access application already targets `roteiva-backoffice-dev.roteiva-dev.workers.dev`, with the dedicated Google provider, PKCE, exact owner allowlist, a one-hour session and MFA at each login. The `roteiva.com` zone is in PROD. DEV keeps previews disabled and uses its own protected Workers hostname. See [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/).
+
+The reviewed DEV source controls for Backoffice PR #1 commit `66bb39c757a72f23c4493078e7cdb2e1d9514bbf` hash to `387146fb3009da5d2fca859cc63c373cc67700b981b4b9d3837440c7140012d8`. The digest and file manifest are independently rechecked on every dispatch. [Private CI run 46294932780](https://github.com/EwertonMendes/roteiva-backoffice/actions/runs/46294932780)
+
+## PROD prerequisites
+
+The `backoffice-cloudflare-production` environment accepts only `master` and requires the owner's review. The current workflow can verify a PROD artifact. Publication requires a distinct Access application and Google OAuth client, the central API's reviewed PROD version and dedicated reader, and a release gate tied to an authenticated DEV acceptance record for the exact source SHA. Obtain explicit authorization after DEV acceptance before enabling PROD publication.
