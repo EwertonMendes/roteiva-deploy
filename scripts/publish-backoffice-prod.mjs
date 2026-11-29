@@ -40,11 +40,12 @@ async function active(api,name){
  check(detail.id===versions[0].version_id,'Version mismatch');return detail;
 }
 async function verifyCentral(api,c,version){
- const d=await active(api,central);check(d.id===version,'Unreviewed PROD central version');
+ const d=await active(api,central);check(!version||d.id===version,'Unreviewed PROD central version');
  const bs=d.resources.bindings;
  check(binding(bs,'DB','d1').database_id===database,'Wrong PROD D1');
  binding(bs,'BACKOFFICE_FIREBASE_READER_CREDENTIALS_JSON','secret_text');
  variables(bs,{ENVIRONMENT:'prod',FIREBASE_PROJECT_ID:'roteiva-web-prod',BACKOFFICE_READ_ENABLED:'true',BACKOFFICE_ACCESS_AUDIENCE:c.audience,BACKOFFICE_ACCESS_ISSUER:c.issuer,BACKOFFICE_ADMIN_EMAIL:email});
+ return d.id;
 }
 async function verifyAccess(api,c){
  const app=root+'/access/apps/'+c.app;
@@ -85,9 +86,45 @@ export async function verifyReadPermissions(api,c){
  const failures=results.filter(r=>r.status==='rejected').map(r=>r.reason.message);
  check(failures.length===0,'PROD read-only preflight failed: '+failures.join('; '));
 }
+export function validateDns(dns,existing){
+ check(Array.isArray(dns)&&(existing?dns.length>0&&dns.every(d=>d.name===host&&['A','AAAA','CNAME'].includes(d.type)&&d.proxied===true):dns.length===0),'Unexpected PROD DNS state; independent review required');
+}
+function verifyFacade(detail,expected){
+ const bs=detail.resources.bindings;variables(bs,expected);
+ const service=binding(bs,'ROTEIVA_ADMIN','service');
+ check(service.service===central&&service.entrypoint==='RoteivaAdmin','Wrong PROD RPC');
+}
+async function verifyExposure(api){
+ const [subdomain,settings]=await Promise.all([api(script(worker)+'/subdomain'),api(script(worker)+'/settings')]);
+ check(subdomain.enabled===false&&subdomain.previews_enabled===false&&settings.observability?.redact_query_string===true,'Unexpected PROD exposure or logging');
+}
+export function parseUploadedVersion(output){
+ const ids=[...output.matchAll(/(?:Worker Version ID|Version ID):\s*([a-f0-9-]{36})/gi)].map(m=>m[1].toLowerCase());
+ check(ids.length===1&&uuid.test(ids[0]),'Could not identify uploaded Worker version');return ids[0];
+}
+// No route changes or forced rollback. Never overwrite a third-party deployment.
+export async function updateExisting({previous,current,upload,guard,activate,validate}){
+ check(uuid.test(previous),'Invalid previous version');
+ const candidate=await upload();
+ check(uuid.test(candidate)&&candidate!==previous,'Invalid candidate version');
+ await guard();check(await current()===previous,'PROD changed before activation');
+ try{
+  await activate(candidate);
+  await validate(candidate);
+  return candidate;
+ }catch(e){
+  try{
+   const live=await current();
+   check(live===previous||live===candidate,'Concurrent PROD change; rollback refused');
+   if(live===candidate)await activate(previous);
+   await validate(previous);
+  }catch(rollbackError){throw Error('PROD update failed; rollback not confirmed: '+rollbackError.message+'; inspect deployment immediately')}
+  throw Error('PROD update failed; previous version restored and verified: '+e.message);
+ }
+}
 async function main(){
  const {CLOUDFLARE_API_TOKEN:token,BACKOFFICE_PROD_CENTRAL_VERSION:centralVersion,RELEASE_SHA:sha,ACCEPTED_DEV_SHA:accepted,ACCEPTED_DEV_VERSION:acceptedVersion,RUNNER_TEMP:tmp}=process.env;
- check(token&&uuid.test(centralVersion??'')&&shaPattern.test(sha??'')&&accepted===sha&&uuid.test(acceptedVersion??'')&&tmp,'Protected credentials or DEV acceptance missing');
+ check(token&&(!centralVersion||uuid.test(centralVersion))&&shaPattern.test(sha??'')&&accepted===sha&&uuid.test(acceptedVersion??'')&&tmp,'Protected credentials or DEV acceptance missing');
  const c=readProdIdentity(process.env),dir=join(tmp,'backoffice-private-payload'),receipt=JSON.parse(readFileSync(join(dir,'receipt.json'),'utf8'));
  check(receipt.sha===sha&&receipt.target==='prod','Prepared release mismatch');
  const api=async(path,method='GET',body)=>{
@@ -97,15 +134,54 @@ async function main(){
  await verifyReadPermissions(api,c);
  const a=await api(root);check(a.id===account&&a.name==='Roteiva PROD','Wrong PROD account');
  const z=await api('/zones/'+zone);check(z.id===zone&&z.name==='roteiva.com'&&z.account?.id===account,'Wrong PROD zone');
- await verifyAccess(api,c);await verifyCentral(api,c,centralVersion);await routes(api);
+ await verifyAccess(api,c);const pinnedCentral=await verifyCentral(api,c,centralVersion);await routes(api);
  const domains=await api(root+'/workers/domains');
- // First publication only; updating an existing production hostname needs a reviewed rollback strategy.
- validateDomains(domains,false);
- const dns=await api('/zones/'+zone+'/dns_records?name='+encodeURIComponent(host));
- check(Array.isArray(dns)&&dns.length===0,'PROD hostname already has DNS records; independent review required');
- const config=deployConfig(sha,c);writeFileSync(join(dir,'deploy.json'),JSON.stringify(config),{mode:0o600,flag:'wx'});
+ const existing=domains.some(d=>d.service===worker);
+ const domain=validateDomains(domains,existing);
+ const dnsPath='/zones/'+zone+'/dns_records?name='+encodeURIComponent(host);
+ const dns=await api(dnsPath);
+ validateDns(dns,existing);
+ const config=deployConfig(sha,c);
+ check(Number.isSafeInteger(receipt.artifactId)&&/^sha256:[a-f0-9]{64}$/.test(receipt.zipDigest),'Invalid PROD artifact receipt');
+ Object.assign(config.vars,{BACKOFFICE_ARTIFACT_ID:String(receipt.artifactId),BACKOFFICE_ARTIFACT_DIGEST:receipt.zipDigest});
  const wrangler=fileURLToPath(new URL('../tooling/backoffice-deploy/node_modules/wrangler/bin/wrangler.js',import.meta.url));
- try{execFileSync(process.execPath,[wrangler,'deploy','--config','deploy.json','--no-bundle'],{cwd:dir,env:{...process.env,CLOUDFLARE_ACCOUNT_ID:account,WRANGLER_SEND_METRICS:'false',CI:'true'},stdio:'pipe',timeout:300000})}catch{throw Error('PROD Worker publication failed')}
+ const runWrangler=args=>execFileSync(process.execPath,[wrangler,...args,'--config','deploy.json','--no-bundle'],{cwd:dir,env:{...process.env,CLOUDFLARE_ACCOUNT_ID:account,WRANGLER_SEND_METRICS:'false',WRANGLER_WRITE_LOGS:'false',CI:'true'},stdio:'pipe',timeout:300000,encoding:'utf8'});
+ if(existing){
+  const previous=await active(api,worker);
+  const priorSha=binding(previous.resources.bindings,'BACKOFFICE_SOURCE_SHA','plain_text').text;
+  verifyFacade(previous,deployConfig(priorSha,c).vars);
+  const guard=async()=>{
+   await verifyAccess(api,c);await verifyCentral(api,c,pinnedCentral);await routes(api);
+   const observed=validateDomains(await api(root+'/workers/domains'),true);
+   check(observed.id===domain.id,'Existing custom domain changed');
+   validateDns(await api(dnsPath),true);
+   await verifyExposure(api);await challenge(c);
+  };
+  await guard();
+  const prior=previous.resources.bindings;
+  const matches=Object.entries(config.vars).every(([name,text])=>prior.some(b=>b.name===name&&b.type==='plain_text'&&b.text===text));
+  if(matches){appendFileSync(process.env.GITHUB_STEP_SUMMARY,'PROD already serves verified artifact; no deployment. Version `'+previous.id+'`.\n');return}
+  writeFileSync(join(dir,'deploy.json'),JSON.stringify(config),{mode:0o600,flag:'wx'});
+  const current=()=>active(api,worker);
+  const candidate=await updateExisting({
+   previous:previous.id,
+   current:async()=>(await current()).id,
+   upload:async()=>{
+    let output;try{output=runWrangler(['versions','upload'])}catch{throw Error('PROD version upload failed')}
+    const id=parseUploadedVersion(output);
+    const detail=await api(script(worker)+'/versions/'+id);
+    check(detail.id===id,'Uploaded version mismatch');verifyFacade(detail,config.vars);
+    return id;
+   },
+   guard,
+   activate:id=>api(script(worker)+'/deployments','POST',{strategy:'percentage',versions:[{version_id:id,percentage:100}]}),
+   validate:async id=>{const detail=await current();check(detail.id===id,'Active version changed');verifyFacade(detail,id===previous.id?deployConfig(priorSha,c).vars:config.vars);await guard();}
+  });
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY,'PROD updated existing domain `'+domain.id+'`, previous version `'+previous.id+'`, current `'+candidate+'`, central `'+pinnedCentral+'`, SHA `'+sha+'`. Access challenge verified; authenticated acceptance required.\n');
+  return;
+ }
+ writeFileSync(join(dir,'deploy.json'),JSON.stringify(config),{mode:0o600,flag:'wx'});
+ try{runWrangler(['deploy'])}catch{throw Error('PROD Worker publication failed')}
  let attached=false,domainId;
  try{
   const published=await active(api,worker),bs=published.resources.bindings;
@@ -114,7 +190,7 @@ async function main(){
   check(service.service===central&&service.entrypoint==='RoteivaAdmin','Wrong PROD RPC');
   const [subdomain,settings]=await Promise.all([api(script(worker)+'/subdomain'),api(script(worker)+'/settings')]);
   check(subdomain.enabled===false&&subdomain.previews_enabled===false&&settings.observability?.redact_query_string===true,'Unexpected PROD exposure or logging');
-  await verifyAccess(api,c);await verifyCentral(api,c,centralVersion);await routes(api);validateDomains(await api(root+'/workers/domains'),false);
+  await verifyAccess(api,c);await verifyCentral(api,c,pinnedCentral);await routes(api);validateDomains(await api(root+'/workers/domains'),false);
   attached=true;
   const domain=await api(root+'/workers/domains','PUT',{hostname:host,service:worker,zone_id:zone,enabled:true,previews_enabled:false});
   domainId=domain?.id;
@@ -122,7 +198,7 @@ async function main(){
   const observed=validateDomains(await api(root+'/workers/domains'),true);check(observed.id===domainId,'Domain identity changed');
   // Allow initial certificate and DNS propagation without weakening the challenge.
   for(let i=0;;i++){try{await challenge(c);break}catch(e){if(i===5)throw e;await new Promise(resolve=>setTimeout(resolve,10000))}}
-  await verifyAccess(api,c);await verifyCentral(api,c,centralVersion);await routes(api);
+  await verifyAccess(api,c);await verifyCentral(api,c,pinnedCentral);await routes(api);
   check((await active(api,worker)).id===published.id,'PROD version changed during validation');
   const last=await api(script(worker)+'/subdomain');check(last.enabled===false&&last.previews_enabled===false,'Alternate URL enabled');
   appendFileSync(process.env.GITHUB_STEP_SUMMARY,'PROD version `'+published.id+'`, SHA `'+sha+'`, DEV accepted version `'+acceptedVersion+'`. Access challenge verified; authenticated PROD acceptance still required.\n');

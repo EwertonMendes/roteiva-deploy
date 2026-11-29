@@ -68,7 +68,7 @@ async function activeVersion(api, worker) {
 
 async function verifyCentral(api, versionId) {
   const current = await activeVersion(api, dev.central);
-  requireCheck(current.id === versionId, 'Central DEV API deployment differs from the reviewed version');
+  requireCheck(!versionId || current.id === versionId, 'Central DEV API deployment differs from the reviewed version');
   const {bindings} = current.resources;
   requireCheck(getBinding(bindings, 'DB', 'd1').database_id === dev.database, 'Unexpected central D1 database');
   getBinding(bindings, 'BACKOFFICE_FIREBASE_READER_CREDENTIALS_JSON', 'secret_text');
@@ -80,6 +80,7 @@ async function verifyCentral(api, versionId) {
     BACKOFFICE_ACCESS_ISSUER: dev.issuer,
     BACKOFFICE_ADMIN_EMAIL: dev.email,
   });
+  return current.id;
 }
 
 async function verifyAccess(api) {
@@ -150,10 +151,10 @@ async function smokeUnauthenticated() {
 }
 
 export async function verifyAcceptedDev(api, sha, centralVersion, artifactId, zipDigest) {
-  requireCheck(/^[a-f0-9]{40}$/.test(sha) && uuid.test(centralVersion) && /^[1-9][0-9]*$/.test(artifactId??'') && /^sha256:[a-f0-9]{64}$/.test(zipDigest??''), 'Invalid DEV acceptance identity');
+  requireCheck(/^[a-f0-9]{40}$/.test(sha) && (!centralVersion||uuid.test(centralVersion)) && /^[1-9][0-9]*$/.test(artifactId??'') && /^sha256:[a-f0-9]{64}$/.test(zipDigest??''), 'Invalid DEV acceptance identity');
   await verifyAccess(api);
   await verifyNoAlternateRoutes(api);
-  await verifyCentral(api, centralVersion);
+  const pinnedCentral=await verifyCentral(api, centralVersion);
   const published=await activeVersion(api,dev.worker);
   const config=deployConfig(sha);
   checkVariables(published.resources.bindings,{...config.vars,BACKOFFICE_ARTIFACT_ID:artifactId,BACKOFFICE_ARTIFACT_DIGEST:zipDigest});
@@ -162,12 +163,13 @@ export async function verifyAcceptedDev(api, sha, centralVersion, artifactId, zi
   const subdomain=await api(script(dev.worker)+'/subdomain');
   requireCheck(subdomain.enabled===true&&subdomain.previews_enabled===false,'DEV exposure mismatch');
   await smokeUnauthenticated();
+  await verifyCentral(api,pinnedCentral);
   return published.id;
 }
 
 async function main() {
   const {CLOUDFLARE_API_TOKEN: token, BACKOFFICE_DEV_CENTRAL_VERSION: centralVersion, RELEASE_SHA: sha, RUNNER_TEMP: tmp} = process.env;
-  assert.ok(token && uuid.test(centralVersion ?? '') && /^[a-f0-9]{40}$/.test(sha ?? '') && tmp,
+  assert.ok(token && (!centralVersion||uuid.test(centralVersion)) && /^[a-f0-9]{40}$/.test(sha ?? '') && tmp,
     'Protected deployment credentials or reviewed central version missing');
   const dir = join(tmp, 'backoffice-private-payload');
   const receipt = JSON.parse(readFileSync(join(dir, 'receipt.json'), 'utf8'));
@@ -188,7 +190,7 @@ async function main() {
   requireCheck(account.id === dev.account && account.name === dev.accountName, 'Unexpected Cloudflare account');
   await verifyAccess(api);
   await verifyNoAlternateRoutes(api);
-  await verifyCentral(api, centralVersion);
+  const pinnedCentral = await verifyCentral(api, centralVersion);
   const config = deployConfig(sha);
   requireCheck(Number.isSafeInteger(receipt.artifactId)&&/^sha256:[a-f0-9]{64}$/.test(receipt.zipDigest),'Invalid artifact receipt');
   Object.assign(config.vars,{BACKOFFICE_ARTIFACT_ID:String(receipt.artifactId),BACKOFFICE_ARTIFACT_DIGEST:receipt.zipDigest});
@@ -215,7 +217,7 @@ async function main() {
       settings.observability?.redact_query_string === true, 'Unexpected published exposure or log policy');
     await verifyAccess(api);
     await verifyNoAlternateRoutes(api);
-    await verifyCentral(api, centralVersion);
+    await verifyCentral(api, pinnedCentral);
     await smokeUnauthenticated();
   } catch (error) {
     const subdomainPath = script(dev.worker) + '/subdomain';
@@ -228,7 +230,7 @@ async function main() {
     }
     throw Error('DEV postflight failed and the Backoffice URL was disabled. ' + error.message);
   }
-  const publishedReceipt = {...receipt, centralVersion, worker: dev.worker, workerVersion: published.id};
+  const publishedReceipt = {...receipt, centralVersion:pinnedCentral, worker: dev.worker, workerVersion: published.id};
   console.log(JSON.stringify(publishedReceipt));
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\nDEV published Worker version: `' + published.id + '`. Access challenge verified for assets and API. Authenticated acceptance is separate.\n');

@@ -136,6 +136,7 @@ async function main(){
    cpSync(join(payload,'worker.js'),join(dir,'worker','index.js'));
    writeFileSync(join(dir,'receipt.json'),JSON.stringify({...receipt,controlFingerprint:fingerprint}),{mode:0o600});
  }:undefined);
+ requireThat((receipt.target==='dev'?REVIEWED_DEV_CONTROLS:REVIEWED_PROD_CONTROLS).has(controlFingerprint),'Target controls need independent controller review');
  const result={...receipt,controlFingerprint};
  console.log(JSON.stringify(result));
  if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,'zip_digest='+receipt.zipDigest+'\nartifact_id='+receipt.artifactId+'\n'+(receipt.target==='prod'?'dev_zip_digest='+devZipDigest+'\ndev_artifact_id='+devArtifactId+'\n':''));
