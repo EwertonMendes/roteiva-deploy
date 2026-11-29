@@ -23,6 +23,14 @@ on:
         description: Owner attestation HOMOLOGADO DEV followed by exact master SHA (PROD only)
         required: false
         type: string
+      dev_central_version:
+        description: Explicit reviewed active DEV central version UUID (optional override of protected default)
+        type: string
+        required: false
+      prod_central_version:
+        description: Explicit reviewed active PROD central version UUID (protected owner approval required)
+        type: string
+        required: false
       target:
         type: choice
         options: [dev, prod]
@@ -111,7 +119,7 @@ jobs:
       - name: Publish prebuilt DEV Worker and verify the live version
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          BACKOFFICE_DEV_CENTRAL_VERSION: ${{ vars.BACKOFFICE_DEV_CENTRAL_VERSION }}
+          BACKOFFICE_DEV_CENTRAL_VERSION: ${{ inputs.dev_central_version || vars.BACKOFFICE_DEV_CENTRAL_VERSION }}
           RELEASE_SHA: ${{ inputs.release_sha }}
         run: node scripts/publish-backoffice-dev.mjs
       - name: Remove the private payload from the hosted runner
@@ -136,7 +144,7 @@ jobs:
       - id: accept
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          BACKOFFICE_DEV_CENTRAL_VERSION: ${{ vars.BACKOFFICE_DEV_CENTRAL_VERSION }}
+          BACKOFFICE_DEV_CENTRAL_VERSION: ${{ inputs.dev_central_version || vars.BACKOFFICE_DEV_CENTRAL_VERSION }}
           RELEASE_SHA: ${{ inputs.release_sha }}
           DEV_ACCEPTANCE: ${{ inputs.dev_acceptance }}
           DEV_ARTIFACT_ID: ${{ needs.verify.outputs.dev_artifact_id }}
@@ -170,7 +178,7 @@ jobs:
       - name: Publish prebuilt PROD Worker and attach reviewed Custom Domain
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          BACKOFFICE_PROD_CENTRAL_VERSION: ${{ vars.BACKOFFICE_PROD_CENTRAL_VERSION }}
+          BACKOFFICE_PROD_CENTRAL_VERSION: ${{ inputs.prod_central_version || vars.BACKOFFICE_PROD_CENTRAL_VERSION }}
           BACKOFFICE_PROD_ACCESS_ISSUER: ${{ vars.BACKOFFICE_PROD_ACCESS_ISSUER }}
           BACKOFFICE_PROD_ACCESS_AUDIENCE: ${{ vars.BACKOFFICE_PROD_ACCESS_AUDIENCE }}
           BACKOFFICE_PROD_ACCESS_APP_ID: ${{ vars.BACKOFFICE_PROD_ACCESS_APP_ID }}
