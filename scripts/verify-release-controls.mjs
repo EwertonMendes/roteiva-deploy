@@ -26,6 +26,8 @@ const approved = {
     '25c5d938a5902965a430bac45da4d0328d0f6fb8b36157ef32c171d50221b068',
     // DEV-only: Web PR #268, private artifact 15324930435; exact four Backoffice Access vars.
     '7edda5d6d1c03f61a36af90ac587b7f6e68d55124e1af091b4f558973b76a778',
+    // Web #268: exact DEV package controls reconstructed from verified artifact 15324930435, adding only four PROD Access vars.
+    'c2a8f42791d363201758c069518f8b44b328f3700f8726bc95b613e3ddd838af',
   ],
   prod: [
     '688c83854902ac52c30503d4e8dabf880dbbf87ac84950b3882ba5c99450d150',
@@ -47,6 +49,8 @@ const approved = {
     '91da2268789961837d72c3b5746bc7a414f9a1e7b6408924f22e63a8d20ff4e9',
     // Source PR #267: exact PROD control set for additive dispatch and circuit migrations 0051/0052.
     'fce5965aab0d7c9cd88ed9379a59eb4514bf04299083b4500b195860b7b6fa40',
+    // Web #268: exact PROD package controls reconstructed from verified artifact 15292873277, adding both isolated Access configurations.
+    'e58e6cabcb1d2a1bf9f1c96758a3144bf121ccfa5feb6c79bd5fb353313b1ee3',
   ],
 };
 
