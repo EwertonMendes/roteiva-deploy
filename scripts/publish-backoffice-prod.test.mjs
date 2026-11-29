@@ -20,10 +20,12 @@ test('PROD config never exposes workers.dev or previews and binds only central P
  const d=deployConfig('a'.repeat(40),c);assert.equal(d.name,'roteiva-backoffice-prod');assert.equal(d.workers_dev,false);assert.equal(d.preview_urls,false);assert.equal(d.assets.run_worker_first,true);assert.deepEqual(d.services,[{binding:'ROTEIVA_ADMIN',service:'roteiva-api-prod',entrypoint:'RoteivaAdmin'}]);assert.equal(d.vars.ENVIRONMENT,'prod');
 });
 test('custom domain first publication rejects occupied and alternate hostnames',()=>{
- const domain={hostname:host,service:'roteiva-backoffice-prod',zone_id:'356dd14c6ab408e0d305c7a9bc8aae9f',environment:'production'};
+ const domain={hostname:host,service:'roteiva-backoffice-prod',zone_id:'356dd14c6ab408e0d305c7a9bc8aae9f',environment:'production',enabled:true,previews_enabled:false};
  assert.doesNotThrow(()=>validateDomains([],false));
  assert.doesNotThrow(()=>validateDomains([domain],true));
  assert.throws(()=>validateDomains([domain],false));
+ assert.throws(()=>validateDomains([{...domain,previews_enabled:true}],true));
+ assert.throws(()=>validateDomains([{...domain,enabled:false}],true));
  assert.throws(()=>validateDomains([{...domain,service:'other'}],false));
  assert.throws(()=>validateDomains([{...domain,hostname:'other.roteiva.com'}],true));
 });

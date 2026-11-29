@@ -64,6 +64,8 @@ jobs:
     outputs:
       zip_digest: ${{ steps.artifact.outputs.zip_digest }}
       artifact_id: ${{ steps.artifact.outputs.artifact_id }}
+      dev_zip_digest: ${{ steps.artifact.outputs.dev_zip_digest }}
+      dev_artifact_id: ${{ steps.artifact.outputs.dev_artifact_id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -137,6 +139,8 @@ jobs:
           BACKOFFICE_DEV_CENTRAL_VERSION: ${{ vars.BACKOFFICE_DEV_CENTRAL_VERSION }}
           RELEASE_SHA: ${{ inputs.release_sha }}
           DEV_ACCEPTANCE: ${{ inputs.dev_acceptance }}
+          DEV_ARTIFACT_ID: ${{ needs.verify.outputs.dev_artifact_id }}
+          DEV_ZIP_DIGEST: ${{ needs.verify.outputs.dev_zip_digest }}
         run: node scripts/accept-backoffice-dev.mjs
   publish_prod:
     needs: [verify, accept_dev]

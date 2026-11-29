@@ -113,11 +113,12 @@ async function main(){
  const bytes=await readBoundedZip(r);
  const prepare=process.argv[2]==='--prepare-dev'||process.argv[2]==='--prepare-prod';
  const prepareTarget=process.argv[2]==='--prepare-prod'?'prod':'dev';
- let payloadFingerprint;
+ let payloadFingerprint, devZipDigest, devArtifactId;
  const inspect=(payload,fingerprint,contentFingerprint)=>{payloadFingerprint=contentFingerprint;};
  if(receipt.target==='prod'){
    requireThat(!process.env.PR_NUMBER,'Production requires current master');
    const dev=await verifyBackofficeRelease({api,sha:receipt.sha,target:'dev',runId:receipt.runId,prNumber:''});
+   devZipDigest=dev.zipDigest;devArtifactId=String(dev.artifactId);
    const dr=await fetch(root+'/actions/artifacts/'+dev.artifactId+'/zip',{headers,redirect:'follow',signal:AbortSignal.timeout(90_000)});
    let devContent;
    const devControls=verifyArchive(await readBoundedZip(dr),dev,process.env.RUNNER_TEMP,(_p,_f,c)=>{devContent=c});
@@ -137,7 +138,7 @@ async function main(){
  }:undefined);
  const result={...receipt,controlFingerprint};
  console.log(JSON.stringify(result));
- if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,'zip_digest='+receipt.zipDigest+'\nartifact_id='+receipt.artifactId+'\n');
+ if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,'zip_digest='+receipt.zipDigest+'\nartifact_id='+receipt.artifactId+'\n'+(receipt.target==='prod'?'dev_zip_digest='+devZipDigest+'\ndev_artifact_id='+devArtifactId+'\n':''));
  if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,'Backoffice verified artifact: `'+receipt.sha+'` / '+receipt.target+'\n\nControl fingerprint: `'+controlFingerprint+'`\n');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(e=>{console.error(e.message);process.exitCode=1});

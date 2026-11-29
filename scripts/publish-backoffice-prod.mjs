@@ -49,7 +49,7 @@ async function verifyAccess(api,c){
  validateProdAccess(c,...await Promise.all([api(app),api(app+'/policies'),api(root+'/access/identity_providers/'+c.google),api(root+'/access/organizations')]));
 }
 export function validateDomains(domains,attached){
- check(domains.every(d=>d.service!==worker&&d.hostname!==host||d.service===worker&&d.hostname===host&&d.zone_id===zone&&d.environment==='production'),'Unexpected custom domain or hostname already occupied');
+ check(domains.every(d=>d.service!==worker&&d.hostname!==host||d.service===worker&&d.hostname===host&&d.zone_id===zone&&d.environment==='production'&&d.enabled===true&&d.previews_enabled===false),'Unexpected custom domain or hostname already occupied');
  const matches=domains.filter(d=>d.service===worker);
  check(matches.length===(attached?1:0),'Unexpected PROD custom domain count');
  return matches[0];
@@ -78,6 +78,8 @@ async function main(){
  const domains=await api(root+'/workers/domains');
  // First publication only; updating an existing production hostname needs a reviewed rollback strategy.
  validateDomains(domains,false);
+ const dns=await api('/zones/'+zone+'/dns_records?name='+encodeURIComponent(host));
+ check(Array.isArray(dns)&&dns.length===0,'PROD hostname already has DNS records; independent review required');
  const config=deployConfig(sha,c);writeFileSync(join(dir,'deploy.json'),JSON.stringify(config),{mode:0o600,flag:'wx'});
  const wrangler=fileURLToPath(new URL('../tooling/backoffice-deploy/node_modules/wrangler/bin/wrangler.js',import.meta.url));
  try{execFileSync(process.execPath,[wrangler,'deploy','--config','deploy.json','--no-bundle'],{cwd:dir,env:{...process.env,CLOUDFLARE_ACCOUNT_ID:account,WRANGLER_SEND_METRICS:'false',CI:'true'},stdio:'pipe',timeout:300000})}catch{throw Error('PROD Worker publication failed')}
@@ -91,11 +93,13 @@ async function main(){
   check(subdomain.enabled===false&&subdomain.previews_enabled===false&&settings.observability?.redact_query_string===true,'Unexpected PROD exposure or logging');
   await verifyAccess(api,c);await verifyCentral(api,c,centralVersion);await routes(api);validateDomains(await api(root+'/workers/domains'),false);
   attached=true;
-  const domain=await api(root+'/workers/domains','PUT',{hostname:host,service:worker,environment:'production',zone_id:zone});
+  const domain=await api(root+'/workers/domains','PUT',{hostname:host,service:worker,zone_id:zone,enabled:true,previews_enabled:false});
   domainId=domain?.id;
   check(domainId,'Domain attachment did not return ID');
   const observed=validateDomains(await api(root+'/workers/domains'),true);check(observed.id===domainId,'Domain identity changed');
-  await challenge(c);await verifyAccess(api,c);await verifyCentral(api,c,centralVersion);await routes(api);
+  // Allow initial certificate and DNS propagation without weakening the challenge.
+  for(let i=0;;i++){try{await challenge(c);break}catch(e){if(i===5)throw e;await new Promise(resolve=>setTimeout(resolve,10000))}}
+  await verifyAccess(api,c);await verifyCentral(api,c,centralVersion);await routes(api);
   check((await active(api,worker)).id===published.id,'PROD version changed during validation');
   const last=await api(script(worker)+'/subdomain');check(last.enabled===false&&last.previews_enabled===false,'Alternate URL enabled');
   appendFileSync(process.env.GITHUB_STEP_SUMMARY,'PROD version `'+published.id+'`, SHA `'+sha+'`, DEV accepted version `'+acceptedVersion+'`. Access challenge verified; authenticated PROD acceptance still required.\n');

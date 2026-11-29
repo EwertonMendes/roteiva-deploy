@@ -149,14 +149,14 @@ async function smokeUnauthenticated() {
   }
 }
 
-export async function verifyAcceptedDev(api, sha, centralVersion) {
-  requireCheck(/^[a-f0-9]{40}$/.test(sha) && uuid.test(centralVersion), 'Invalid DEV acceptance identity');
+export async function verifyAcceptedDev(api, sha, centralVersion, artifactId, zipDigest) {
+  requireCheck(/^[a-f0-9]{40}$/.test(sha) && uuid.test(centralVersion) && /^[1-9][0-9]*$/.test(artifactId??'') && /^sha256:[a-f0-9]{64}$/.test(zipDigest??''), 'Invalid DEV acceptance identity');
   await verifyAccess(api);
   await verifyNoAlternateRoutes(api);
   await verifyCentral(api, centralVersion);
   const published=await activeVersion(api,dev.worker);
   const config=deployConfig(sha);
-  checkVariables(published.resources.bindings,config.vars);
+  checkVariables(published.resources.bindings,{...config.vars,BACKOFFICE_ARTIFACT_ID:artifactId,BACKOFFICE_ARTIFACT_DIGEST:zipDigest});
   const service=getBinding(published.resources.bindings,'ROTEIVA_ADMIN','service');
   requireCheck(service.service===dev.central&&service.entrypoint==='RoteivaAdmin','DEV RPC binding mismatch');
   const subdomain=await api(script(dev.worker)+'/subdomain');
@@ -190,6 +190,8 @@ async function main() {
   await verifyNoAlternateRoutes(api);
   await verifyCentral(api, centralVersion);
   const config = deployConfig(sha);
+  requireCheck(Number.isSafeInteger(receipt.artifactId)&&/^sha256:[a-f0-9]{64}$/.test(receipt.zipDigest),'Invalid artifact receipt');
+  Object.assign(config.vars,{BACKOFFICE_ARTIFACT_ID:String(receipt.artifactId),BACKOFFICE_ARTIFACT_DIGEST:receipt.zipDigest});
   writeFileSync(join(dir, 'deploy.json'), JSON.stringify(config), {mode: 0o600, flag: 'wx'});
   const wrangler = fileURLToPath(new URL('../tooling/backoffice-deploy/node_modules/wrangler/bin/wrangler.js', import.meta.url));
   try {
