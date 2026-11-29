@@ -65,6 +65,26 @@ async function challenge(c){
   check([302,303,307,308].includes(r.status)&&dest.origin===c.issuer&&dest.pathname.startsWith('/cdn-cgi/access/login/'),'Expected PROD Access challenge missing');
  }
 }
+// Test every required read scope before any publication; report only operation names and HTTP codes.
+export async function verifyReadPermissions(api,c){
+ const probes=[
+  ['account metadata',root],
+  ['zone metadata','/zones/'+zone],
+  ['Access application',root+'/access/apps/'+c.app],
+  ['Access policies',root+'/access/apps/'+c.app+'/policies'],
+  ['Access Google provider',root+'/access/identity_providers/'+c.google],
+  ['Access organization',root+'/access/organizations'],
+  ['central Worker deployments',script(central)+'/deployments'],
+  ['zone Worker routes','/zones/'+zone+'/workers/routes'],
+  ['Worker custom domains',root+'/workers/domains'],
+  ['zone DNS records','/zones/'+zone+'/dns_records?name='+encodeURIComponent(host)]
+ ];
+ const results=await Promise.allSettled(probes.map(async ([label,path])=>{
+  try{await api(path);return label}catch(e){throw Error(label+': '+(e instanceof Error?e.message:'request failed'))}
+ }));
+ const failures=results.filter(r=>r.status==='rejected').map(r=>r.reason.message);
+ check(failures.length===0,'PROD read-only preflight failed: '+failures.join('; '));
+}
 async function main(){
  const {CLOUDFLARE_API_TOKEN:token,BACKOFFICE_PROD_CENTRAL_VERSION:centralVersion,RELEASE_SHA:sha,ACCEPTED_DEV_SHA:accepted,ACCEPTED_DEV_VERSION:acceptedVersion,RUNNER_TEMP:tmp}=process.env;
  check(token&&uuid.test(centralVersion??'')&&shaPattern.test(sha??'')&&accepted===sha&&uuid.test(acceptedVersion??'')&&tmp,'Protected credentials or DEV acceptance missing');
@@ -72,8 +92,9 @@ async function main(){
  check(receipt.sha===sha&&receipt.target==='prod','Prepared release mismatch');
  const api=async(path,method='GET',body)=>{
   const r=await fetch('https://api.cloudflare.com/client/v4'+path,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(15000)});
-  const d=await r.json();check(r.ok&&d.success===true,'Cloudflare verification failed: HTTP '+r.status);return d.result;
+  const d=await r.json();check(r.ok&&d.success===true,'Cloudflare verification failed: '+method+' '+path.split('?')[0]+' HTTP '+r.status);return d.result;
  };
+ await verifyReadPermissions(api,c);
  const a=await api(root);check(a.id===account&&a.name==='Roteiva PROD','Wrong PROD account');
  const z=await api('/zones/'+zone);check(z.id===zone&&z.name==='roteiva.com'&&z.account?.id===account,'Wrong PROD zone');
  await verifyAccess(api,c);await verifyCentral(api,c,centralVersion);await routes(api);
