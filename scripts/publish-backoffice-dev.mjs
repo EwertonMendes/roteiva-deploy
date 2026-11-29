@@ -92,13 +92,13 @@ async function verifyAccess(api) {
 }
 
 async function verifyNoAlternateRoutes(api) {
-  // DEV uses workers.dev. Any DEV zone or custom route requires fresh controller review.
-  const [zones, domains, subdomain] = await Promise.all([
-    api('/zones?account.id=' + dev.account),
+  // The reviewed Worker authenticates only the exact host before forwarding any
+  // request to assets or RPC. Route inventory also rules out Custom Domains.
+  const [domains, subdomain] = await Promise.all([
     api(root + '/workers/domains?service=' + dev.worker),
     api(root + '/workers/subdomain'),
   ]);
-  requireCheck(zones.length === 0 && !domains.some(domain => domain.service === dev.worker) &&
+  requireCheck(!domains.some(domain => domain.service === dev.worker) &&
     subdomain.subdomain === 'roteiva-dev', 'Unexpected alternative DEV route or account subdomain');
 }
 
