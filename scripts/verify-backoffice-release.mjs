@@ -10,6 +10,8 @@ const hash=data=>createHash('sha256').update(data).digest('hex');
 const MAX_ZIP_BYTES=50_000_000;
 const extractor=fileURLToPath(new URL('./extract-backoffice-release.py',import.meta.url));
 const REVIEWED_DEV_CONTROLS=new Set(['387146fb3009da5d2fca859cc63c373cc67700b981b4b9d3837440c7140012d8']);
+// Both environment manifests contain the same independently reviewed package/config controls.
+const REVIEWED_PROD_CONTROLS=new Set(['387146fb3009da5d2fca859cc63c373cc67700b981b4b9d3837440c7140012d8']);
 const requireThat=(condition,message)=>{if(!condition)throw Error(message)};
 export async function verifyBackofficeRelease({api,sha,target,runId,prNumber}){
  requireThat(/^[a-f0-9]{40}$/.test(sha??'')&&['dev','prod'].includes(target)&&/^[1-9][0-9]*$/.test(String(runId)),'Invalid release selector');
@@ -83,7 +85,7 @@ export function verifyArchive(zipBytes,receipt,tmp,onVerified){
       return [{path:relative(payload,file).replaceAll('\\','/'),size:st.size,sha256:hash(readFileSync(file))}];
    })}
    const fingerprint=verifyManifest(manifest,walk(payload),receipt);
-   onVerified?.(payload,fingerprint);
+   onVerified?.(payload,fingerprint,hash(JSON.stringify(manifest.files.filter(f=>f.path==='worker.js'||f.path.startsWith('dist/')).map(f=>[f.path,f.sha256]).sort((a,b)=>a[0].localeCompare(b[0])))));
    return fingerprint;
  }finally{rmSync(dir,{recursive:true,force:true})}
 }
@@ -109,9 +111,22 @@ async function main(){
  const receipt=await verifyBackofficeRelease({api,sha:process.env.RELEASE_SHA,target:process.env.RELEASE_TARGET,runId:process.env.RELEASE_RUN_ID,prNumber:process.env.PR_NUMBER});
  const r=await fetch(root+'/actions/artifacts/'+receipt.artifactId+'/zip',{headers,redirect:'follow',signal:AbortSignal.timeout(90_000)});
  const bytes=await readBoundedZip(r);
- const prepare=process.argv[2]==='--prepare-dev';
+ const prepare=process.argv[2]==='--prepare-dev'||process.argv[2]==='--prepare-prod';
+ const prepareTarget=process.argv[2]==='--prepare-prod'?'prod':'dev';
+ let payloadFingerprint;
+ const inspect=(payload,fingerprint,contentFingerprint)=>{payloadFingerprint=contentFingerprint;};
+ if(receipt.target==='prod'){
+   requireThat(!process.env.PR_NUMBER,'Production requires current master');
+   const dev=await verifyBackofficeRelease({api,sha:receipt.sha,target:'dev',runId:receipt.runId,prNumber:''});
+   const dr=await fetch(root+'/actions/artifacts/'+dev.artifactId+'/zip',{headers,redirect:'follow',signal:AbortSignal.timeout(90_000)});
+   let devContent;
+   const devControls=verifyArchive(await readBoundedZip(dr),dev,process.env.RUNNER_TEMP,(_p,_f,c)=>{devContent=c});
+   requireThat(REVIEWED_DEV_CONTROLS.has(devControls),'DEV controls require review');
+   const prodControls=verifyArchive(bytes,receipt,process.env.RUNNER_TEMP,inspect);
+   requireThat(REVIEWED_PROD_CONTROLS.has(prodControls)&&devContent===payloadFingerprint,'PROD payload differs from exact SHA DEV artifact or controls need review');
+ }
  const controlFingerprint=verifyArchive(bytes,receipt,process.env.RUNNER_TEMP,prepare?(payload,fingerprint)=>{
-   requireThat(receipt.target==='dev'&&REVIEWED_DEV_CONTROLS.has(fingerprint),'DEV controls need independent controller review');
+   requireThat(receipt.target===prepareTarget&&(prepareTarget==='dev'?REVIEWED_DEV_CONTROLS:REVIEWED_PROD_CONTROLS).has(fingerprint),'Target controls need independent controller review');
    requireThat(receipt.zipDigest===process.env.VERIFIED_ZIP_DIGEST&&String(receipt.artifactId)===process.env.VERIFIED_ARTIFACT_ID,'Artifact changed after preflight');
    const dir=join(process.env.RUNNER_TEMP,'backoffice-private-payload');
    mkdirSync(dir,{mode:0o700});
