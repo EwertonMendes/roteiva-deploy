@@ -1,0 +1,58 @@
+name: Backoffice | Verify release
+on:
+  pull_request:
+    paths:
+      - 'scripts/verify-backoffice-release*'
+      - '.github/workflows/backoffice-release.yml'
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        options: [dev, prod]
+        required: true
+      release_sha:
+        description: Exact source SHA
+        type: string
+        required: true
+      run_id:
+        description: Exact completed source CI run ID
+        type: string
+        required: true
+      pr_number:
+        description: Optional open PR number, DEV only
+        type: string
+        required: false
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test scripts/verify-backoffice-release.test.mjs
+  verify:
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && github.actor_id == '33728924'
+    runs-on: ubuntu-latest
+    environment: backoffice-source-read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify private release and digest (no cloud credentials)
+        env:
+          BACKOFFICE_SOURCE_READ_TOKEN: ${{ secrets.BACKOFFICE_SOURCE_READ_TOKEN }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TARGET: ${{ inputs.target }}
+          RELEASE_RUN_ID: ${{ inputs.run_id }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: node scripts/verify-backoffice-release.mjs
