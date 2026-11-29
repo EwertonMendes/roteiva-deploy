@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readProdIdentity,validateProdAccess,deployConfig,validateDomains,verifyReadPermissions} from './publish-backoffice-prod.mjs';
+import {readProdIdentity,validateProdAccess,deployConfig,validateDomains,verifyReadPermissions,validateDns,parseUploadedVersion,updateExisting} from './publish-backoffice-prod.mjs';
 const env={BACKOFFICE_PROD_ACCESS_ISSUER:'https://prod-example.cloudflareaccess.com',BACKOFFICE_PROD_ACCESS_AUDIENCE:'a'.repeat(64),BACKOFFICE_PROD_ACCESS_APP_ID:'11111111-1111-1111-1111-111111111111',BACKOFFICE_PROD_GOOGLE_ID:'22222222-2222-2222-2222-222222222222'};
 const c=readProdIdentity(env),host='backoffice.roteiva.com';
 const app={id:c.app,type:'self_hosted',aud:c.audience,domain:host,destinations:[{type:'public',uri:host}],allowed_idps:[c.google],session_duration:'1h',http_only_cookie_attribute:true,mfa_config:{mfa_disabled:true}};
@@ -40,3 +40,19 @@ test('PROD permission preflight reports every denied read and never writes',asyn
  assert.equal(calls.length,10);assert.ok(calls.every(x=>x.method===undefined));
  await assert.doesNotReject(verifyReadPermissions(async()=>({}),c));
 });
+
+const old='33333333-3333-4333-8333-333333333333',next='44444444-4444-4444-8444-444444444444',other='55555555-5555-4555-8555-555555555555';
+test('existing DNS must be exact and proxied',()=>{
+ assert.doesNotThrow(()=>validateDns([{name:host,type:'AAAA',proxied:true}],true));
+ assert.throws(()=>validateDns([],true));assert.throws(()=>validateDns([{name:host,type:'AAAA',proxied:false}],true));
+ assert.throws(()=>validateDns([{name:host,type:'AAAA',proxied:true}],false));
+ assert.equal(parseUploadedVersion('Worker Version ID: '+next),next);
+ assert.throws(()=>parseUploadedVersion('no ID'));
+});
+function scenario({fail=false,race=false,rollbackFail=false}={}){
+ let live=old;const changes=[];
+ const run=()=>updateExisting({previous:old,current:async()=>live,upload:async()=>next,guard:async()=>{if(race)live=other},activate:async id=>{changes.push(id);if(rollbackFail&&id===old)throw Error('rollback denied');live=id},validate:async id=>{assert.equal(live,id);if(fail&&id===next)throw Error('postflight')}});return {run,changes,live:()=>live};
+}
+test('recurring PROD activation preserves existing route and selects exact candidate',async()=>{const s=scenario();assert.equal(await s.run(),next);assert.deepEqual(s.changes,[next])});
+test('failed postflight restores previous version and fails the run',async()=>{const s=scenario({fail:true});await assert.rejects(s.run(),/previous version restored/);assert.deepEqual(s.changes,[next,old]);assert.equal(s.live(),old)});
+test('concurrent activation is refused and unconfirmed rollback is explicit',async()=>{const s=scenario({race:true});await assert.rejects(s.run(),/changed before activation/);assert.deepEqual(s.changes,[]);const t=scenario({fail:true,rollbackFail:true});await assert.rejects(t.run(),/rollback not confirmed/);});
