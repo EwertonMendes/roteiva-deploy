@@ -14,16 +14,16 @@ const app = {
   allowed_idps: [provider.id],
   session_duration: '1h',
   http_only_cookie_attribute: true,
-  mfa_config: {mfa_disabled: false, session_duration: '0m', allowed_authenticators: ['totp']},
+  mfa_config: {mfa_disabled: true},
 };
 const allow = {decision: 'allow', include: [{email: {email: 'ewertonmendes9@gmail.com'}}]};
 
-test('requires the exact DEV Access hostname, identity, MFA and default-deny policy', () => {
+test('requires the exact DEV Access hostname, identity, owner-approved MFA setting and default-deny policy', () => {
   assert.doesNotThrow(() => validateAccess(app, [allow], provider, organization));
   for (const change of [
     {aud: 'b'.repeat(64)},
     {destinations: [{type: 'public', uri: hostname + '/api'}]},
-    {mfa_config: {mfa_disabled: true}},
+    {mfa_config: {mfa_disabled: false}},
     {allowed_idps: [provider.id, 'one-time-pin']},
   ]) {
     assert.throws(() => validateAccess({...app, ...change}, [allow], provider, organization));

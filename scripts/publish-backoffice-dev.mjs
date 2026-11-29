@@ -34,12 +34,12 @@ export function validateAccess(app, policies, provider, organization) {
   requireCheck(app.allowed_idps?.length === 1 && app.allowed_idps[0] === dev.google &&
     provider.id === dev.google && provider.type === 'google' && provider.config?.pkce_enabled === true &&
     app.session_duration === '1h' && app.http_only_cookie_attribute === true, 'Unexpected Access identity or session configuration');
-  requireCheck(app.mfa_config?.mfa_disabled === false && app.mfa_config.session_duration === '0m' &&
-    app.mfa_config.allowed_authenticators?.length, 'Access MFA required');
+  // Explicit owner decision: application-level MFA is disabled only in DEV.
+  requireCheck(app.mfa_config?.mfa_disabled === true, 'Unexpected DEV Access MFA policy');
   const [policy] = policies;
   requireCheck(policies.length === 1 && policy.decision === 'allow' && policy.include?.length === 1 &&
     Object.keys(policy.include[0]).length === 1 && policy.include[0].email?.email === dev.email &&
-    !policy.exclude?.length && !policy.require?.length && policy.mfa_config?.mfa_disabled !== true,
+    !policy.exclude?.length && !policy.require?.length ,
     'Unexpected Access allow policy');
 }
 
@@ -149,6 +149,22 @@ async function smokeUnauthenticated() {
   }
 }
 
+export async function verifyAcceptedDev(api, sha, centralVersion, artifactId, zipDigest) {
+  requireCheck(/^[a-f0-9]{40}$/.test(sha) && uuid.test(centralVersion) && /^[1-9][0-9]*$/.test(artifactId??'') && /^sha256:[a-f0-9]{64}$/.test(zipDigest??''), 'Invalid DEV acceptance identity');
+  await verifyAccess(api);
+  await verifyNoAlternateRoutes(api);
+  await verifyCentral(api, centralVersion);
+  const published=await activeVersion(api,dev.worker);
+  const config=deployConfig(sha);
+  checkVariables(published.resources.bindings,{...config.vars,BACKOFFICE_ARTIFACT_ID:artifactId,BACKOFFICE_ARTIFACT_DIGEST:zipDigest});
+  const service=getBinding(published.resources.bindings,'ROTEIVA_ADMIN','service');
+  requireCheck(service.service===dev.central&&service.entrypoint==='RoteivaAdmin','DEV RPC binding mismatch');
+  const subdomain=await api(script(dev.worker)+'/subdomain');
+  requireCheck(subdomain.enabled===true&&subdomain.previews_enabled===false,'DEV exposure mismatch');
+  await smokeUnauthenticated();
+  return published.id;
+}
+
 async function main() {
   const {CLOUDFLARE_API_TOKEN: token, BACKOFFICE_DEV_CENTRAL_VERSION: centralVersion, RELEASE_SHA: sha, RUNNER_TEMP: tmp} = process.env;
   assert.ok(token && uuid.test(centralVersion ?? '') && /^[a-f0-9]{40}$/.test(sha ?? '') && tmp,
@@ -174,6 +190,8 @@ async function main() {
   await verifyNoAlternateRoutes(api);
   await verifyCentral(api, centralVersion);
   const config = deployConfig(sha);
+  requireCheck(Number.isSafeInteger(receipt.artifactId)&&/^sha256:[a-f0-9]{64}$/.test(receipt.zipDigest),'Invalid artifact receipt');
+  Object.assign(config.vars,{BACKOFFICE_ARTIFACT_ID:String(receipt.artifactId),BACKOFFICE_ARTIFACT_DIGEST:receipt.zipDigest});
   writeFileSync(join(dir, 'deploy.json'), JSON.stringify(config), {mode: 0o600, flag: 'wx'});
   const wrangler = fileURLToPath(new URL('../tooling/backoffice-deploy/node_modules/wrangler/bin/wrangler.js', import.meta.url));
   try {
