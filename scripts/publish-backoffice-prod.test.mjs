@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readProdIdentity,validateProdAccess,deployConfig,validateDomains} from './publish-backoffice-prod.mjs';
+import {readProdIdentity,validateProdAccess,deployConfig,validateDomains,verifyReadPermissions} from './publish-backoffice-prod.mjs';
 const env={BACKOFFICE_PROD_ACCESS_ISSUER:'https://prod-example.cloudflareaccess.com',BACKOFFICE_PROD_ACCESS_AUDIENCE:'a'.repeat(64),BACKOFFICE_PROD_ACCESS_APP_ID:'11111111-1111-1111-1111-111111111111',BACKOFFICE_PROD_GOOGLE_ID:'22222222-2222-2222-2222-222222222222'};
 const c=readProdIdentity(env),host='backoffice.roteiva.com';
 const app={id:c.app,type:'self_hosted',aud:c.audience,domain:host,destinations:[{type:'public',uri:host}],allowed_idps:[c.google],session_duration:'1h',http_only_cookie_attribute:true,mfa_config:{mfa_disabled:true}};
@@ -32,4 +32,11 @@ test('custom domain first publication rejects occupied and alternate hostnames',
  assert.throws(()=>validateDomains([{...domain,enabled:false}],true));
  assert.throws(()=>validateDomains([{...domain,service:'other'}],false));
  assert.throws(()=>validateDomains([{...domain,hostname:'other.roteiva.com'}],true));
+});
+
+test('PROD permission preflight reports every denied read and never writes',async()=>{
+ const calls=[];
+ await assert.rejects(verifyReadPermissions(async(path,method)=>{calls.push({path,method});if(path.endsWith('/workers/routes')||path.includes('/dns_records?'))throw Error('HTTP 403');return {}},c),/zone Worker routes: HTTP 403; zone DNS records: HTTP 403/);
+ assert.equal(calls.length,10);assert.ok(calls.every(x=>x.method===undefined));
+ await assert.doesNotReject(verifyReadPermissions(async()=>({}),c));
 });
