@@ -16,7 +16,7 @@ export function readProdIdentity(env){
 export function validateProdAccess(c,app,policies,provider,organization){
  check(organization.auth_domain===new URL(c.issuer).hostname,'Wrong PROD Access issuer');
  check(app.id===c.app&&app.type==='self_hosted'&&app.aud===c.audience&&app.domain===host&&app.destinations?.length===1&&app.destinations[0].type==='public'&&app.destinations[0].uri===host,'Wrong PROD Access destination');
- check(app.allowed_idps?.length===1&&app.allowed_idps[0]===c.google&&provider.id===c.google&&provider.type==='google'&&provider.config?.pkce_enabled===true&&app.session_duration==='1h'&&app.http_only_cookie_attribute===true,'Wrong PROD Access identity/session');
+ check(app.allowed_idps?.length===1&&app.allowed_idps[0]===c.google&&provider.id===c.google&&provider.type==='google'&&provider.config?.pkce_enabled===true&&app.session_duration==='24h'&&app.http_only_cookie_attribute===true,'Wrong PROD Access identity/session');
  // Owner explicitly opted out of additional Cloudflare application MFA in PROD.
  // Fresh Free organizations may omit MFA configuration at every level.
  check((app.mfa_config?.mfa_disabled===true||(app.mfa_config==null&&organization.mfa_config==null))&&policies.every(p=>p.mfa_config==null||p.mfa_config.mfa_disabled===true),'Unexpected PROD application MFA policy');
