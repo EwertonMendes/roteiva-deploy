@@ -12,7 +12,7 @@ const app = {
   domain: hostname,
   destinations: [{type: 'public', uri: hostname}],
   allowed_idps: [provider.id],
-  session_duration: '1h',
+  session_duration: '24h',
   http_only_cookie_attribute: true,
   mfa_config: {mfa_disabled: true},
 };
@@ -22,6 +22,8 @@ test('requires the exact DEV Access hostname, identity, owner-approved MFA setti
   assert.doesNotThrow(() => validateAccess(app, [allow], provider, organization));
   for (const change of [
     {aud: 'b'.repeat(64)},
+    {session_duration: '1h'},
+    {session_duration: '720h'},
     {destinations: [{type: 'public', uri: hostname + '/api'}]},
     {mfa_config: {mfa_disabled: false}},
     {allowed_idps: [provider.id, 'one-time-pin']},

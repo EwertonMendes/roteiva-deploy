@@ -33,7 +33,7 @@ export function validateAccess(app, policies, provider, organization) {
     app.destinations[0].type === 'public' && app.destinations[0].uri === dev.host, 'Unexpected Access application');
   requireCheck(app.allowed_idps?.length === 1 && app.allowed_idps[0] === dev.google &&
     provider.id === dev.google && provider.type === 'google' && provider.config?.pkce_enabled === true &&
-    app.session_duration === '1h' && app.http_only_cookie_attribute === true, 'Unexpected Access identity or session configuration');
+    app.session_duration === '24h' && app.http_only_cookie_attribute === true, 'Unexpected Access identity or session configuration');
   // Explicit owner decision: application-level MFA is disabled only in DEV.
   requireCheck(app.mfa_config?.mfa_disabled === true, 'Unexpected DEV Access MFA policy');
   const [policy] = policies;
