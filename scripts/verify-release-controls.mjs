@@ -28,6 +28,8 @@ const approved = {
     '7edda5d6d1c03f61a36af90ac587b7f6e68d55124e1af091b4f558973b76a778',
     // Web #268: exact DEV package controls reconstructed from verified artifact 15324930435, adding only four PROD Access vars.
     'c2a8f42791d363201758c069518f8b44b328f3700f8726bc95b613e3ddd838af',
+    // Web #276 DEV: exact 0053–0057 migration guard and default-off PROD admin/identity flags; verified against the prior reviewed control set.
+    '1f7c72b684095dcef0665fa665d5f28c47b574a53935e72cda92c9b68fdbd0eb',
   ],
   prod: [
     '688c83854902ac52c30503d4e8dabf880dbbf87ac84950b3882ba5c99450d150',
