@@ -30,6 +30,8 @@ const approved = {
     'c2a8f42791d363201758c069518f8b44b328f3700f8726bc95b613e3ddd838af',
     // Web #276 DEV: exact 0053–0057 migration guard and default-off PROD admin/identity flags; verified against the prior reviewed control set.
     '1f7c72b684095dcef0665fa665d5f28c47b574a53935e72cda92c9b68fdbd0eb',
+    // Web #278: only PROD admin and identity rollout variables change to true; DEV unchanged.
+    '45b2b9e5d70fbe1a5e4d0f95deaa41d8cf733f400f32c0e6854c9f6abb2cb70b',
   ],
   prod: [
     '688c83854902ac52c30503d4e8dabf880dbbf87ac84950b3882ba5c99450d150',
@@ -55,6 +57,8 @@ const approved = {
     'e58e6cabcb1d2a1bf9f1c96758a3144bf121ccfa5feb6c79bd5fb353313b1ee3',
     // Web #276: exact reviewed PROD controls, same 0053–0057 guard as DEV; administrative and identity write flags remain false.
     '2a784e5326f90718e623230a79ab9e5bc14983a6abd6dbcfb67a0883c2094a51',
+    // Web #278: exact owner-approved PROD admin rollout. Dedicated identity credential remains mandatory.
+    '7fe9dfb1635257f872c06166a743dce73a4fb9ca5901005ea6e42bf9e8bbd740',
   ],
 };
 
