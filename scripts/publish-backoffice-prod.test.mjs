@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readProdIdentity,validateProdAccess,deployConfig,validateDomains,verifyReadPermissions,validateDns,parseUploadedVersion,updateExisting} from './publish-backoffice-prod.mjs';
+import {readProdIdentity,validateProdAccess,deployConfig,validateDomains,verifyReadPermissions,validateDns,parseUploadedVersion,updateExisting,previousFacadeVars} from './publish-backoffice-prod.mjs';
 const env={BACKOFFICE_PROD_ACCESS_ISSUER:'https://prod-example.cloudflareaccess.com',BACKOFFICE_PROD_ACCESS_AUDIENCE:'a'.repeat(64),BACKOFFICE_PROD_ACCESS_APP_ID:'11111111-1111-1111-1111-111111111111',BACKOFFICE_PROD_GOOGLE_ID:'22222222-2222-2222-2222-222222222222'};
 const c=readProdIdentity(env),host='backoffice.roteiva.com';
 const app={id:c.app,type:'self_hosted',aud:c.audience,domain:host,destinations:[{type:'public',uri:host}],allowed_idps:[c.google],session_duration:'24h',http_only_cookie_attribute:true,mfa_config:{mfa_disabled:true}};
@@ -22,7 +22,7 @@ test('PROD rejects reused DEV Access identity and requires its own settings',()=
  assert.throws(()=>validateProdAccess(c,app,[{...policy,include:[{email_domain:{domain:'gmail.com'}}]}],provider,org));
 });
 test('PROD config never exposes workers.dev or previews and binds only central PROD',()=>{
- const d=deployConfig('a'.repeat(40),c);assert.equal(d.name,'roteiva-backoffice-prod');assert.equal(d.workers_dev,false);assert.equal(d.preview_urls,false);assert.equal(d.assets.run_worker_first,true);assert.deepEqual(d.services,[{binding:'ROTEIVA_ADMIN',service:'roteiva-api-prod',entrypoint:'RoteivaAdmin'}]);assert.equal(d.vars.ENVIRONMENT,'prod');
+ const d=deployConfig('a'.repeat(40),c);assert.equal(d.name,'roteiva-backoffice-prod');assert.equal(d.workers_dev,false);assert.equal(d.preview_urls,false);assert.equal(d.assets.run_worker_first,true);assert.deepEqual(d.services,[{binding:'ROTEIVA_ADMIN',service:'roteiva-api-prod',entrypoint:'RoteivaAdmin'}]);assert.equal(d.vars.ENVIRONMENT,'prod');assert.equal(d.vars.BACKOFFICE_ADMIN_WRITE_ENABLED,'true');
 });
 test('custom domain first publication rejects occupied and alternate hostnames',()=>{
  const domain={hostname:host,service:'roteiva-backoffice-prod',zone_id:'356dd14c6ab408e0d305c7a9bc8aae9f',environment:'production',enabled:true,previews_enabled:false};
@@ -57,3 +57,11 @@ function scenario({fail=false,race=false,rollbackFail=false}={}){
 test('recurring PROD activation preserves existing route and selects exact candidate',async()=>{const s=scenario();assert.equal(await s.run(),next);assert.deepEqual(s.changes,[next])});
 test('failed postflight restores previous version and fails the run',async()=>{const s=scenario({fail:true});await assert.rejects(s.run(),/previous version restored/);assert.deepEqual(s.changes,[next,old]);assert.equal(s.live(),old)});
 test('concurrent activation is refused and unconfirmed rollback is explicit',async()=>{const s=scenario({race:true});await assert.rejects(s.run(),/changed before activation/);assert.deepEqual(s.changes,[]);const t=scenario({fail:true,rollbackFail:true});await assert.rejects(t.run(),/rollback not confirmed/);});
+
+test('rollout validates previous read-only binding without requiring it for rollback, and new config explicitly enables writes',()=>{
+ const sha='a'.repeat(40);
+ assert.equal(previousFacadeVars(sha,c,[]).BACKOFFICE_ADMIN_WRITE_ENABLED,undefined);
+ for(const text of ['false','true'])assert.equal(previousFacadeVars(sha,c,[{name:'BACKOFFICE_ADMIN_WRITE_ENABLED',type:'plain_text',text}]).BACKOFFICE_ADMIN_WRITE_ENABLED,text);
+ assert.throws(()=>previousFacadeVars(sha,c,[{name:'BACKOFFICE_ADMIN_WRITE_ENABLED',type:'secret_text'}]));
+ assert.equal(deployConfig(sha,c).vars.BACKOFFICE_ADMIN_WRITE_ENABLED,'true');
+});

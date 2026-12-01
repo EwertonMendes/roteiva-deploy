@@ -28,7 +28,7 @@ export function deployConfig(sha,c){
  return {account_id:account,name:worker,main:'./worker/index.js',compatibility_date:'2026-10-17',workers_dev:false,preview_urls:false,
  assets:{directory:'./dist',binding:'ASSETS',run_worker_first:true,not_found_handling:'single-page-application'},
  services:[{binding:'ROTEIVA_ADMIN',service:central,entrypoint:'RoteivaAdmin'}],
- vars:{ENVIRONMENT:'prod',BACKOFFICE_READ_ENABLED:'true',ACCESS_ISSUER:c.issuer,ACCESS_AUDIENCE:c.audience,ADMIN_EMAIL:email,BACKOFFICE_SOURCE_SHA:sha},
+ vars:{ENVIRONMENT:'prod',BACKOFFICE_READ_ENABLED:'true',BACKOFFICE_ADMIN_WRITE_ENABLED:'true',ACCESS_ISSUER:c.issuer,ACCESS_AUDIENCE:c.audience,ADMIN_EMAIL:email,BACKOFFICE_SOURCE_SHA:sha},
  observability:{enabled:true,head_sampling_rate:1,redact_query_string:true,logs:{invocation_logs:true},traces:{enabled:true,head_sampling_rate:0.01}}};
 }
 const binding=(bs,n,t)=>{const matches=bs.filter(b=>b.name===n&&b.type===t);check(matches.length===1,'Missing or ambiguous binding '+n);return matches[0]};
@@ -44,7 +44,7 @@ async function verifyCentral(api,c,version){
  const bs=d.resources.bindings;
  check(binding(bs,'DB','d1').database_id===database,'Wrong PROD D1');
  binding(bs,'BACKOFFICE_FIREBASE_READER_CREDENTIALS_JSON','secret_text');
- variables(bs,{ENVIRONMENT:'prod',FIREBASE_PROJECT_ID:'roteiva-web-prod',BACKOFFICE_READ_ENABLED:'true',BACKOFFICE_ACCESS_AUDIENCE:c.audience,BACKOFFICE_ACCESS_ISSUER:c.issuer,BACKOFFICE_ADMIN_EMAIL:email});
+ variables(bs,{ENVIRONMENT:'prod',FIREBASE_PROJECT_ID:'roteiva-web-prod',BACKOFFICE_READ_ENABLED:'true',BACKOFFICE_ADMIN_WRITE_ENABLED:'true',BACKOFFICE_IDENTITY_WRITE_ENABLED:'true',BACKOFFICE_ACCESS_AUDIENCE:c.audience,BACKOFFICE_ACCESS_ISSUER:c.issuer,BACKOFFICE_ADMIN_EMAIL:email});
  return d.id;
 }
 async function verifyAccess(api,c){
@@ -88,6 +88,19 @@ export async function verifyReadPermissions(api,c){
 }
 export function validateDns(dns,existing){
  check(Array.isArray(dns)&&(existing?dns.length>0&&dns.every(d=>d.name===host&&['A','AAAA','CNAME'].includes(d.type)&&d.proxied===true):dns.length===0),'Unexpected PROD DNS state; independent review required');
+}
+// Existing read-only deployments may not contain the rollout binding. Capture
+// the actual previous value for preflight and rollback; the candidate always
+// must have the explicit true value from deployConfig.
+export function previousFacadeVars(sha,c,bindings){
+ const expected=deployConfig(sha,c).vars;
+ const matches=bindings.filter(b=>b.name==='BACKOFFICE_ADMIN_WRITE_ENABLED');
+ if(matches.length===0)delete expected.BACKOFFICE_ADMIN_WRITE_ENABLED;
+ else {
+  check(matches.length===1&&matches[0].type==='plain_text'&&['true','false'].includes(matches[0].text),'Unexpected previous admin rollout binding');
+  expected.BACKOFFICE_ADMIN_WRITE_ENABLED=matches[0].text;
+ }
+ return expected;
 }
 function verifyFacade(detail,expected){
  const bs=detail.resources.bindings;variables(bs,expected);
@@ -149,7 +162,8 @@ async function main(){
  if(existing){
   const previous=await active(api,worker);
   const priorSha=binding(previous.resources.bindings,'BACKOFFICE_SOURCE_SHA','plain_text').text;
-  verifyFacade(previous,deployConfig(priorSha,c).vars);
+  const previousVars=previousFacadeVars(priorSha,c,previous.resources.bindings);
+  verifyFacade(previous,previousVars);
   const guard=async()=>{
    await verifyAccess(api,c);await verifyCentral(api,c,pinnedCentral);await routes(api);
    const observed=validateDomains(await api(root+'/workers/domains'),true);
@@ -175,7 +189,7 @@ async function main(){
    },
    guard,
    activate:id=>api(script(worker)+'/deployments','POST',{strategy:'percentage',versions:[{version_id:id,percentage:100}]}),
-   validate:async id=>{const detail=await current();check(detail.id===id,'Active version changed');verifyFacade(detail,id===previous.id?deployConfig(priorSha,c).vars:config.vars);await guard();}
+   validate:async id=>{const detail=await current();check(detail.id===id,'Active version changed');verifyFacade(detail,id===previous.id?previousVars:config.vars);await guard();}
   });
   appendFileSync(process.env.GITHUB_STEP_SUMMARY,'PROD updated existing domain `'+domain.id+'`, previous version `'+previous.id+'`, current `'+candidate+'`, central `'+pinnedCentral+'`, SHA `'+sha+'`. Access challenge verified; authenticated acceptance required.\n');
   return;
