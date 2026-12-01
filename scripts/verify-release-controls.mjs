@@ -61,6 +61,8 @@ const approved = {
     '2a784e5326f90718e623230a79ab9e5bc14983a6abd6dbcfb67a0883c2094a51',
     // Web #278: exact owner-approved PROD admin rollout. Dedicated identity credential remains mandatory.
     '7fe9dfb1635257f872c06166a743dce73a4fb9ca5901005ea6e42bf9e8bbd740',
+    // Web #280: exact owner-approved ws 8.23.1 security override and lockfile, homologated in DEV.
+    'ee56bacb6ef22ecd73d6e3ea39226610b8cffcad180dc74da3e7f750b2f8cbdf',
   ],
 };
 
