@@ -53,6 +53,8 @@ const approved = {
     'fce5965aab0d7c9cd88ed9379a59eb4514bf04299083b4500b195860b7b6fa40',
     // Web #268: exact PROD package controls reconstructed from verified artifact 15292873277, adding both isolated Access configurations.
     'e58e6cabcb1d2a1bf9f1c96758a3144bf121ccfa5feb6c79bd5fb353313b1ee3',
+    // Web #276: exact reviewed PROD controls, same 0053–0057 guard as DEV; administrative and identity write flags remain false.
+    '2a784e5326f90718e623230a79ab9e5bc14983a6abd6dbcfb67a0883c2094a51',
   ],
 };
 
