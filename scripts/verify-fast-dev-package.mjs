@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 
 const SOURCE='EwertonMendes/roteiva-web', ID=1422595328, OWNER=33728924;
 const WORKFLOW='.github/workflows/fast-dev-package.yml';
-const REVIEWED_WORKFLOW_BLOB='ad125dea3a9d8a1f41fb75f56edf2d2213b6d855';
+const REVIEWED_WORKFLOW_BLOB='f22bd3d142d6016f375b5b9637a786961757f810';
 const shaPattern=/^[a-f0-9]{40}$/;
 const scopes=[['firestore.rules','blob'],['firestore.indexes.json','blob'],['firebase.json','blob']];
 const apiScopes=[['migrations','tree'],['scripts','tree'],['wrangler.jsonc','blob'],['package.json','blob'],['package-lock.json','blob']];

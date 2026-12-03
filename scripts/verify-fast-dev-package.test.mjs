@@ -18,7 +18,7 @@ function fixture(change){
     head_branch:'master',head_sha:runSha,status:'completed',conclusion:'success',repository:{id:source},head_repository:{id:source},
     actor:{id:owner},triggering_actor:{id:owner}},
   '/branches/master':{commit:{sha:master}},
-  ['/contents/'+workflowPath+'?ref='+runSha]:{sha:'ad125dea3a9d8a1f41fb75f56edf2d2213b6d855'},
+  ['/contents/'+workflowPath+'?ref='+runSha]:{sha:'f22bd3d142d6016f375b5b9637a786961757f810'},
   ['/actions/runs/'+packageRunId+'/jobs?filter=latest&per_page=100']:{jobs:[{name:'Source-only fast DEV test package',status:'completed',conclusion:'success'}]},
   ['/actions/runs/'+packageRunId+'/artifacts?per_page=100']:{artifacts:[{id:1599999,name:'roteiva-fast-dev-'+sha,expired:false,digest:'sha256:'+'1'.repeat(64),
     size_in_bytes:2000,workflow_run:{id:packageRunId,head_sha:runSha,head_branch:'master'}}]},
