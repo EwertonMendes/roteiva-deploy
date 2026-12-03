@@ -19,3 +19,15 @@ test('live digest and artifact ID make auto-dev idempotent, unsafe exposure fail
  assert.equal(await needsPublication(api,{...candidate,artifactId:9}),true);
  enabled=false;await assert.rejects(needsPublication(api,candidate),/not safely exposed/);
 });
+test('only exact live open same-repository DEV head holds scheduled master deployment',async()=>{
+ const live='c'.repeat(40),version='v',repo={id:1476869792};
+ const good={state:'open',base:{ref:'master',repo},head:{sha:live,repo}};
+ const api=async path=>path==='/deployments'?{deployments:[{versions:[{version_id:version,percentage:100}]}]}:path==='/subdomain'?{enabled:true,previews_enabled:false}:{id:version,resources:{bindings:[{name:'BACKOFFICE_SOURCE_SHA',type:'plain_text',text:live}]}};
+ let prs=[good];const upstream=async p=>{assert.equal(p,'/commits/'+live+'/pulls?per_page=100');return prs};
+ assert.equal(await needsPublication(api,candidate,upstream),false);
+ for(const unheld of [{...good,state:'closed'},{...good,head:{sha:'d'.repeat(40),repo}},{...good,head:{sha:live,repo:{id:12}}},{...good,base:{ref:'feature',repo}}]){
+  prs=[unheld];assert.equal(await needsPublication(api,candidate,upstream),true);
+ }
+ prs=[];assert.equal(await needsPublication(api,candidate,upstream),true);
+ prs={};await assert.rejects(needsPublication(api,candidate,upstream),/Cannot verify/);
+});
