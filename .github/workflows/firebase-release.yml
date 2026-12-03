@@ -493,6 +493,26 @@ jobs:
           fi
           if [ "$FRONTEND_ONLY" != true ]; then node scripts/smoke-environment.mjs "$RELEASE_TARGET"; fi
 
+
+      - name: Verify the exact fast test build reached DEV Hosting
+        if: inputs.operation == 'fast-dev'
+        run: |
+          set -euo pipefail
+          test "$RELEASE_TARGET" = dev
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          for attempt in 1 2 3 4 5; do
+            if curl --fail --silent --show-error --max-time 6 -H 'Cache-Control: no-cache' "https://roteiva-web-dev.web.app/roteiva-build.json?candidate=$RELEASE_SHA" |
+              jq -e --arg sha "$RELEASE_SHA" '
+                .environment == "dev" and .mode == "firebase" and .projectId == "roteiva-web-dev" and
+                .apiOrigin == "https://roteiva-api-dev.roteiva-dev.workers.dev" and .sha == $sha' >/dev/null; then
+              echo "Verified live fast DEV build $RELEASE_SHA"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'The exact fast test build was not confirmed in DEV' >&2
+          exit 1
+
   receipt:
     name: Finalize DEV release receipt
     needs: [preflight, worker, firebase]
