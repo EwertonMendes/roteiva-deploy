@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyFastDevPackage} from './verify-fast-dev-package.mjs';
+import {createHash} from 'node:crypto';
+import {verifyFastDevPackage,verifyFastSchemaContents} from './verify-fast-dev-package.mjs';
 
 const sha='a'.repeat(40), master='b'.repeat(40), runSha='c'.repeat(40), source=1422595328;
 const workflowId=451123456, packageRunId=45199999999, prNumber=83, owner=33728924;
@@ -27,6 +28,7 @@ function fixture(change){
    ...['firestore.rules','firestore.indexes.json','firebase.json'].map(path=>mk(path,'blob')),mk('api','tree'),mk('shared','tree'),
   ]},
   ['/git/trees/'+apiTree]:{tree:[...['migrations','scripts'].map(path=>mk(path,'tree')),...['wrangler.jsonc','package.json','package-lock.json'].map(path=>mk(path,'blob'))]},
+  ['/git/trees/'+'3'.repeat(40)]:{tree:[mk('0001_setup.sql','blob')]},
   ['/git/trees/'+sharedTree]:{tree:[mk('environments.ts','blob')]},
  };
  change?.(map);
@@ -38,7 +40,7 @@ function fixture(change){
 }
 test('fast DEV validates immutable owner/master-built artifact for exact open PR without reading release CI',async()=>{
  const v=await verifyFastDevPackage({...p,api:fixture()});
- assert.deepEqual(v,{sha,target:'dev',packageRunId,artifactId:1599999,zipDigest:'sha256:'+'1'.repeat(64)});
+ assert.deepEqual(v,{sha,target:'dev',packageRunId,artifactId:1599999,zipDigest:'sha256:'+'1'.repeat(64),schemaFiles:{'firestore.rules':'2'.repeat(40),'firestore.indexes.json':'2'.repeat(40),'api/migrations/0001_setup.sql':'2'.repeat(40)}});
 });
 for(const [title,change,expected] of [
  ['different source id',m=>m[''].id=9,/private source/],
@@ -79,3 +81,14 @@ for(const [title,change,expected] of [
  test('rejects '+title,()=>assert.rejects(verifyFastDevPackage({...p,api:fixture(change)}),expected));
 }
 test('rejects PROD before any source checks',()=>assert.rejects(verifyFastDevPackage({...p,target:'prod',api:()=>assert.fail('must not read source')}),/cannot target PROD/));
+
+test('fast artifact must preserve the exact schema files and bytes after extraction',()=>{
+ const body=Buffer.from('reviewed migration');
+ const path='api/migrations/0001_setup.sql';
+ const hash=createHash('sha1').update('blob '+body.length+'\0').update(body).digest('hex');
+ const base={paths:[path],read:()=>body,expected:{[path]:hash}};
+ verifyFastSchemaContents(base);
+ assert.throws(()=>verifyFastSchemaContents({...base,paths:[]}),/file list differs/);
+ assert.throws(()=>verifyFastSchemaContents({...base,paths:[path,'api/migrations/9999_unauthorized.sql']}),/file list differs/);
+ assert.throws(()=>verifyFastSchemaContents({...base,read:()=>Buffer.from('changed bytes')}),/file differs/);
+});

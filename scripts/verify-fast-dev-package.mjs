@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
@@ -22,7 +23,18 @@ async function restrictedFingerprints(api,sha){
  const tree=await api('/git/trees/'+commit.tree.sha);
  const names=scopes.map(([path,type])=>exactTreeEntry(tree,path,type));
  const [apiTree,sharedTree]=await Promise.all(['api','shared'].map(path=>api('/git/trees/'+exactTreeEntry(tree,path,'tree'))));
- return [...names,...apiScopes.map(([path,type])=>exactTreeEntry(apiTree,path,type)),exactTreeEntry(sharedTree,'environments.ts','blob')];
+ return {identity:[...names,...apiScopes.map(([path,type])=>exactTreeEntry(apiTree,path,type)),exactTreeEntry(sharedTree,'environments.ts','blob')],
+  rules:names[0],indexes:names[1],migrations:exactTreeEntry(apiTree,'migrations','tree')};
+}
+
+export function verifyFastSchemaContents({paths,read,expected}){
+ const postExtraction=paths.filter(path=>path==='firestore.rules'||path==='firestore.indexes.json'||path.startsWith('api/migrations/')).sort();
+ assert.deepEqual(postExtraction,Object.keys(expected).sort(),'Fast artifact schema file list differs from reviewed source');
+ for(const path of postExtraction){
+  const bytes=read(path);
+  const blob=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+  assert.equal(blob,expected[path],'Fast artifact schema file differs from reviewed source: '+path);
+ }
 }
 
 export async function verifyFastDevPackage({api,requestedSha,packageRunId,target,prNumber}){
@@ -53,7 +65,16 @@ export async function verifyFastDevPackage({api,requestedSha,packageRunId,target
   restrictedFingerprints(api,requestedSha),restrictedFingerprints(api,master.commit.sha),
  ]);
  assert.equal(revision.sha,REVIEWED_WORKFLOW_BLOB,'Fast packaging workflow requires independent review in the controller');
- assert.deepEqual(headControls,baseControls,'Schema, rules or deploy controls changed; use regular DEV release');
+ assert.deepEqual(headControls.identity,baseControls.identity,'Schema, rules or deploy controls changed; use regular DEV release');
+ const migrations=await api('/git/trees/'+headControls.migrations);
+ assert.ok(!migrations.truncated&&migrations.tree?.length>0&&migrations.tree.length<=1000,'Migration tree verification failed');
+ const schemaFiles=Object.fromEntries([
+  ['firestore.rules',headControls.rules],['firestore.indexes.json',headControls.indexes],
+  ...migrations.tree.map(e=>{
+   assert.match(e.path,/^\d{4}_[a-z0-9_]+\.sql$/,'Unexpected migration path');
+   return ['api/migrations/'+e.path,exactTreeEntry(migrations,e.path,'blob')];
+  }),
+ ]);
  const matching=jobs.jobs?.filter(j=>j.name==='Source-only fast DEV test package');
  assert.ok(matching?.length===1&&matching[0].status==='completed'&&matching[0].conclusion==='success','Required fast packaging job did not succeed');
  const name='roteiva-fast-dev-'+requestedSha;
@@ -65,7 +86,7 @@ export async function verifyFastDevPackage({api,requestedSha,packageRunId,target
   'Fast artifact is missing, expired or mismatched');
  const [latest,latestMaster]=await Promise.all([pull(),api('/branches/master')]);
  assert.ok(pr.head.ref===latest.head.ref&&latestMaster.commit?.sha===master.commit.sha,'PR or master changed during fast authorization');
- return {sha:requestedSha,target:'dev',packageRunId:run.id,artifactId:artifact.id,zipDigest:artifact.digest};
+ return {sha:requestedSha,target:'dev',packageRunId:run.id,artifactId:artifact.id,zipDigest:artifact.digest,schemaFiles};
 }
 async function main(){
  const token=process.env.SOURCE_READ_TOKEN;

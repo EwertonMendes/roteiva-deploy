@@ -5,7 +5,7 @@ import {mkdirSync,readdirSync,readFileSync,rmSync,lstatSync,statSync,writeFileSy
 import {join,relative,resolve,sep} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {verifyRelease} from './verify-release-package.mjs';
-import {verifyFastDevPackage} from './verify-fast-dev-package.mjs';
+import {verifyFastDevPackage,verifyFastSchemaContents} from './verify-fast-dev-package.mjs';
 import {verifyReleaseControls} from './verify-release-controls.mjs';
 
 const SOURCE='EwertonMendes/roteiva-web';
@@ -81,6 +81,7 @@ try{walk(extract);}catch{throw new Error('Release payload file inspection failed
 observed.sort((a,b)=>a.path.localeCompare(b.path));
 assert.ok(isDeepStrictEqual(observed,manifest.files),'Package file digest, size or listing mismatch');
 verifyReleaseControls(observed,target);
+if(fastDev)verifyFastSchemaContents({paths:observed.map(f=>f.path),read:path=>readFileSync(join(extract,path)),expected:verified.schemaFiles});
 const identity=readPackageDocument(join(extract,'dist/roteiva-build.json'));
 assert.ok(identity?.sha===sha&&identity.projectId==='roteiva-web-'+target&&identity.environment===target,'Build identity mismatch');
 if(target==='prod'){
