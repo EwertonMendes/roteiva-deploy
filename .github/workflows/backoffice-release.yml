@@ -214,11 +214,12 @@ jobs:
         env:
           BACKOFFICE_SOURCE_READ_TOKEN: ${{ secrets.BACKOFFICE_SOURCE_READ_TOKEN }}
         run: node scripts/select-backoffice-dev.mjs
-      - name: Check actual DEV version and skip unchanged artifact
+      - name: Check actual DEV version and preserve an open homologation
         id: live
         if: steps.selection.outputs.ready == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BACKOFFICE_SOURCE_READ_TOKEN: ${{ secrets.BACKOFFICE_SOURCE_READ_TOKEN }}
           RELEASE_SHA: ${{ steps.selection.outputs.sha }}
           RELEASE_ARTIFACT_ID: ${{ steps.selection.outputs.artifact_id }}
           RELEASE_ZIP_DIGEST: ${{ steps.selection.outputs.zip_digest }}
