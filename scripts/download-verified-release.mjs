@@ -5,6 +5,7 @@ import {mkdirSync,readdirSync,readFileSync,rmSync,lstatSync,statSync,writeFileSy
 import {join,relative,resolve,sep} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {verifyRelease} from './verify-release-package.mjs';
+import {verifyFastDevPackage,verifyFastSchemaContents} from './verify-fast-dev-package.mjs';
 import {verifyReleaseControls} from './verify-release-controls.mjs';
 
 const SOURCE='EwertonMendes/roteiva-web';
@@ -27,7 +28,8 @@ const api=async path=>{
  if(!response.ok)throw Error('Release metadata request failed (HTTP '+response.status+')');
  return response.json();
 };
-const verified=await verifyRelease({api,requestedSha:sha,target,packageRunId,prNumber:process.env.PR_NUMBER||''});
+const fastDev=process.env.FAST_DEV==='true';
+const verified=await (fastDev?verifyFastDevPackage:verifyRelease)({api,requestedSha:sha,target,packageRunId,prNumber:process.env.PR_NUMBER||''});
 const tmp=process.env.RUNNER_TEMP;
 assert.ok(tmp&&resolve(tmp)!==process.cwd(),'Runner temporary directory required');
 const outer=join(tmp,'roteiva-controlled-release');
@@ -62,6 +64,7 @@ archiveCommand('tar',['-xzf',tgz,'--no-same-owner','--no-same-permissions','-C',
 const manifest=readPackageDocument(join(extract,'release-manifest.json'));
 assert.ok(manifest?.source===SOURCE&&manifest.sourceRepositoryId===1422595328&&manifest.sourceSha===sha&&
  manifest.target===target&&manifest.projectId==='roteiva-web-'+target,'Package source or target mismatch');
+assert.equal(manifest.lane,fastDev?'fast-dev':undefined,'Artifact is not authorized for this deployment lane');
 assert.ok(Array.isArray(manifest.files)&&manifest.files.length>=15);
 const observed=[];
 function walk(path){
@@ -78,6 +81,7 @@ try{walk(extract);}catch{throw new Error('Release payload file inspection failed
 observed.sort((a,b)=>a.path.localeCompare(b.path));
 assert.ok(isDeepStrictEqual(observed,manifest.files),'Package file digest, size or listing mismatch');
 verifyReleaseControls(observed,target);
+if(fastDev)verifyFastSchemaContents({paths:observed.map(f=>f.path),read:path=>readFileSync(join(extract,path)),expected:verified.schemaFiles});
 const identity=readPackageDocument(join(extract,'dist/roteiva-build.json'));
 assert.ok(identity?.sha===sha&&identity.projectId==='roteiva-web-'+target&&identity.environment===target,'Build identity mismatch');
 if(target==='prod'){

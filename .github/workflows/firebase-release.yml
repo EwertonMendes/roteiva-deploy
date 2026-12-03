@@ -5,6 +5,7 @@ run-name: >-
       (github.event_name == 'schedule' || inputs.operation == 'auto-dev') && 'Check and deploy ready release' ||
       inputs.operation == 'verify' && 'Verify Firebase deploy permissions' ||
       inputs.operation == 'preview' && 'Deploy PR preview' ||
+      inputs.operation == 'fast-dev' && 'Publish fast PR test build (DEV only)' ||
       inputs.operation == 'site' && 'Deploy institutional website' ||
       inputs.operation == 'observability' && 'Update Worker observability' ||
       inputs.operation == 'qa-infra' && 'Prepare QA infrastructure' ||
@@ -28,7 +29,7 @@ on:
         type: choice
         required: true
         default: verify
-        options: [verify, release, auto-dev, preview, site, observability, qa-infra]
+        options: [verify, release, auto-dev, preview, fast-dev, site, observability, qa-infra]
       pr_number:
         description: Optional same-repository PR number (DEV only)
         required: false
@@ -122,7 +123,7 @@ jobs:
     if: >-
       github.repository_id == '1469367994' && github.ref == 'refs/heads/master' &&
       github.actor_id == '33728924' &&
-      (github.event_name == 'schedule' || inputs.operation == 'release' || inputs.operation == 'site' || inputs.operation == 'preview' || inputs.operation == 'observability' || inputs.operation == 'qa-infra' || (inputs.operation == 'auto-dev' && inputs.target == 'development'))
+      (github.event_name == 'schedule' || inputs.operation == 'release' || inputs.operation == 'site' || inputs.operation == 'preview' || inputs.operation == 'observability' || inputs.operation == 'qa-infra' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'fast-dev' && inputs.target == 'development' && github.triggering_actor == 'EwertonMendes') || (inputs.operation == 'auto-dev' && inputs.target == 'development'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: source-read
@@ -160,7 +161,7 @@ jobs:
           CONTROLLER_RECEIPT_TOKEN: ${{ github.token }}
         run: node scripts/select-dev-release.mjs
       - name: Guard target and manually approved options
-        if: contains(fromJSON('["release","preview","site","observability","qa-infra"]'), inputs.operation)
+        if: contains(fromJSON('["release","preview","fast-dev","site","observability","qa-infra"]'), inputs.operation)
         env:
           RELEASE_SHA: ${{ inputs.sha }}
           TARGET: ${{ inputs.target }}
@@ -180,6 +181,15 @@ jobs:
             if [ "$flag" = true ]; then partial=$((partial+1)); fi
           done
           test "$partial" -le 1
+          if [ "$OPERATION" = fast-dev ]; then
+            test "$TARGET" = development
+            test "$CONFIRMATION" = 'PUBLICAR_TESTE_RAPIDO_DEV'
+            [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,8}$ ]]
+            test "$partial" -eq 0
+            test "$DOMAIN_CUTOVER" != true
+            test "$BILLING_SCHEMA" != true
+            exit 0
+          fi
           if [ "$TARGET" = production ]; then
             test -z "$PR_NUMBER"
             test "$WORKER_ONLY" != true
@@ -218,15 +228,20 @@ jobs:
           fi
       - name: Verify the private source, merged PR, release checks and exact artifact
         id: manual
-        if: contains(fromJSON('["release","preview","site","observability","qa-infra"]'), inputs.operation)
+        if: contains(fromJSON('["release","preview","fast-dev","site","observability","qa-infra"]'), inputs.operation)
         env:
           SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
           RELEASE_SHA: ${{ inputs.sha }}
           PACKAGE_RUN_ID: ${{ inputs.package_run_id }}
           PR_NUMBER: ${{ inputs.pr_number }}
+          OPERATION: ${{ inputs.operation }}
           RELEASE_TARGET: ${{ inputs.target == 'production' && 'prod' || 'dev' }}
         run: |
-          node scripts/verify-release-package.mjs
+          if [ "$OPERATION" = fast-dev ]; then
+            node scripts/verify-fast-dev-package.mjs
+          else
+            node scripts/verify-release-package.mjs
+          fi
           echo ready=true >> "$GITHUB_OUTPUT"
       - name: Record durable DEV master release attempt (no cloud credentials)
         id: receipt
@@ -256,7 +271,7 @@ jobs:
     name: Publish Cloudflare Worker and D1 (protected)
     needs: preflight
     if: >-
-      needs.preflight.result == 'success' && needs.preflight.outputs.ready == 'true' &&
+      needs.preflight.result == 'success' && needs.preflight.outputs.ready == 'true' && (inputs.operation != 'fast-dev' || inputs.target == 'development') &&
       !inputs.frontend_only && !inputs.firestore_only && inputs.operation != 'site' && inputs.operation != 'preview'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -272,6 +287,7 @@ jobs:
       RELEASE_SHA: ${{ needs.preflight.outputs.sha }}
       PACKAGE_RUN_ID: ${{ needs.preflight.outputs.package_run }}
       PR_NUMBER: ${{ inputs.pr_number }}
+      FAST_DEV: ${{ inputs.operation == 'fast-dev' }}
       RELEASE_TARGET: ${{ inputs.target == 'production' && 'prod' || 'dev' }}
       DOMAIN_CUTOVER: ${{ inputs.domain_cutover }}
       OPERATION: ${{ inputs.operation }}
@@ -315,7 +331,12 @@ jobs:
           node scripts/guard-environment.mjs "$RELEASE_TARGET" --before-migrations
           node scripts/guard-token-scope.mjs "$RELEASE_TARGET"
           node scripts/guard-secrets.mjs "$RELEASE_TARGET"
-          if [ "$DOMAIN_CUTOVER" = true ]; then
+          if [ "$OPERATION" = fast-dev ]; then
+            test "$RELEASE_TARGET" = dev
+            # Read-only: fail if this environment has not yet applied the reviewed schema.
+            node --input-type=module -e "import assert from 'node:assert/strict';import fs from 'node:fs';import {query} from './scripts/environment.mjs';const applied=new Set(query('SELECT name FROM d1_migrations').map(r=>r.name));assert.ok(fs.readdirSync('migrations').filter(f=>/^\\d{4}_.+\\.sql$/.test(f)).every(f=>applied.has(f)),'DEV schema is not ready; use regular release');" -- check dev
+            node scripts/guard-environment.mjs dev
+          elif [ "$DOMAIN_CUTOVER" = true ]; then
             node scripts/guard-migrations.mjs "$RELEASE_TARGET" --domain-cutover
             node ../scripts/verify-domain-app.mjs --before-deploy
           elif [ "$BILLING_SCHEMA" = true ]; then
@@ -324,7 +345,7 @@ jobs:
             node scripts/guard-migrations.mjs "$RELEASE_TARGET"
           fi
       - name: Apply reviewed D1 migrations and seal database identity
-        if: ${{ !inputs.domain_cutover && inputs.operation != 'observability' && inputs.operation != 'qa-infra' }}
+        if: ${{ !inputs.domain_cutover && inputs.operation != 'observability' && inputs.operation != 'qa-infra' && inputs.operation != 'fast-dev' }}
         working-directory: ${{ steps.bundle.outputs.release_path }}/api
         run: |
           set -euo pipefail
@@ -352,7 +373,7 @@ jobs:
     name: Publish Firebase Hosting and Firestore (protected OIDC)
     needs: [preflight, worker]
     if: >-
-      !cancelled() && !inputs.worker_only && inputs.operation != 'observability' && inputs.operation != 'qa-infra' && needs.preflight.result == 'success' && needs.preflight.outputs.ready == 'true' &&
+      !cancelled() && !inputs.worker_only && inputs.operation != 'observability' && inputs.operation != 'qa-infra' && needs.preflight.result == 'success' && needs.preflight.outputs.ready == 'true' && (inputs.operation != 'fast-dev' || inputs.target == 'development') &&
       (needs.worker.result == 'success' || ((inputs.frontend_only || inputs.firestore_only || inputs.operation == 'site' || inputs.operation == 'preview') && needs.worker.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -365,6 +386,7 @@ jobs:
       RELEASE_SHA: ${{ needs.preflight.outputs.sha }}
       PACKAGE_RUN_ID: ${{ needs.preflight.outputs.package_run }}
       PR_NUMBER: ${{ inputs.pr_number }}
+      FAST_DEV: ${{ inputs.operation == 'fast-dev' }}
       RELEASE_TARGET: ${{ inputs.target == 'production' && 'prod' || 'dev' }}
       DOMAIN_CUTOVER: ${{ inputs.domain_cutover }}
       PRODUCTION_BILLING_ENABLED: ${{ vars.PRODUCTION_BILLING_ENABLED }}
@@ -384,9 +406,14 @@ jobs:
       - name: Reject cross-environment Firebase publication
         env:
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          FIREBASE_DEPLOY_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
           test "$FIREBASE_PROJECT_ID" = "roteiva-web-$RELEASE_TARGET"
+          if [ "$FAST_DEV" = true ]; then
+            test "$RELEASE_TARGET" = dev
+            [[ "$FIREBASE_DEPLOY_ACCOUNT" == *@roteiva-web-dev.iam.gserviceaccount.com ]]
+          fi
           node --input-type=module -e "import fs from 'node:fs';const m=JSON.parse(fs.readFileSync(process.argv[1]));if(m.projectId!==process.env.FIREBASE_PROJECT_ID)process.exit(1)" "${{ steps.bundle.outputs.release_path }}/release-manifest.json"
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
         id: identity
@@ -431,7 +458,11 @@ jobs:
             firebase hosting:channel:deploy "pr-$PR_NUMBER" --config firebase.json --project "$FIREBASE_PROJECT_ID" --expires 7d --non-interactive
             exit 0
           fi
-          if [ "$FIRESTORE_ONLY" = true ]; then
+          if [ "$OPERATION" = fast-dev ]; then
+            test "$RELEASE_TARGET" = dev
+            test "$FIREBASE_PROJECT_ID" = roteiva-web-dev
+            only=hosting
+          elif [ "$FIRESTORE_ONLY" = true ]; then
             only='firestore:rules,firestore:indexes'
           elif [ "$FRONTEND_ONLY" = true ] || [ "$DOMAIN_CUTOVER" = true ]; then
             if [ "$RELEASE_TARGET" = dev ]; then only="hosting"; else only="hosting:roteiva-web-prod"; fi
@@ -461,6 +492,26 @@ jobs:
             node scripts/verify-hosting-cache.mjs https://roteiva-web-dev.web.app
           fi
           if [ "$FRONTEND_ONLY" != true ]; then node scripts/smoke-environment.mjs "$RELEASE_TARGET"; fi
+
+
+      - name: Verify the exact fast test build reached DEV Hosting
+        if: inputs.operation == 'fast-dev'
+        run: |
+          set -euo pipefail
+          test "$RELEASE_TARGET" = dev
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          for attempt in 1 2 3 4 5; do
+            if curl --fail --silent --show-error --max-time 6 -H 'Cache-Control: no-cache' "https://roteiva-web-dev.web.app/roteiva-build.json?candidate=$RELEASE_SHA" |
+              jq -e --arg sha "$RELEASE_SHA" '
+                .environment == "dev" and .mode == "firebase" and .projectId == "roteiva-web-dev" and
+                .apiOrigin == "https://roteiva-api-dev.roteiva-dev.workers.dev" and .sha == $sha' >/dev/null; then
+              echo "Verified live fast DEV build $RELEASE_SHA"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'The exact fast test build was not confirmed in DEV' >&2
+          exit 1
 
   receipt:
     name: Finalize DEV release receipt
