@@ -72,3 +72,11 @@ test('requires every job from the reviewed fast gate, not just legacy job names'
  await assert.rejects(verifySource({api:fixture({sourceBlob:fastBlob,names:fastNames.slice(0,-1)}),requestedSha:sha}),/required release job/);
  await assert.rejects(verifySource({api:fixture({sourceBlob:fastBlob}),requestedSha:sha}),/required release job/);
 });
+
+
+test('timeout-only workflow revision still requires exactly the five current gates',async()=>{
+ const sourceBlob='9c10c343c6441e6cb64245b9d9b69d3ea2cf6a67';
+ await verifySource({api:fixture({sourceBlob,names:fastNames}),requestedSha:sha});
+ await assert.rejects(verifySource({api:fixture({sourceBlob,names:fastNames.slice(0,-1)}),requestedSha:sha}),/required release job/);
+ await assert.rejects(verifySource({api:fixture({sourceBlob,names:fastNames,jobConclusion:'cancelled'}),requestedSha:sha}),/required release job/);
+});
