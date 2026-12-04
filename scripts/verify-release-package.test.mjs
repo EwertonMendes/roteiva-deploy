@@ -97,3 +97,12 @@ test('accepts the renamed reviewed workflows without changing the five-gate or d
  assert.equal(dev.packageRunId,prod.packageRunId);
  await assert.rejects(verifyRelease({api:fixture({...options,names:options.names.slice(0,-1),artifactTarget:'prod'}),requestedSha:sha,packageRunId:runId,target:'prod'}));
 });
+
+test('package deadline and Node setup revision preserves exact dual-artifact and gate checks',async()=>{
+ const options={...dualOptions,gateBlob:'9c10c343c6441e6cb64245b9d9b69d3ea2cf6a67',blob:'96d84bc29bbd08431290f82cd03324da8ac78a3f'};
+ const dev=await verifyRelease({api:fixture(options),requestedSha:sha,packageRunId:runId,target:'dev'});
+ const prod=await verifyRelease({api:fixture({...options,artifactTarget:'prod'}),requestedSha:sha,packageRunId:runId,target:'prod'});
+ assert.equal(dev.packageRunId,prod.packageRunId);
+ await assert.rejects(verifyRelease({api:fixture({...options,packageTarget:'dev',artifactTarget:'prod'}),requestedSha:sha,packageRunId:runId,target:'prod'}));
+ await assert.rejects(verifyRelease({api:fixture({...options,blob:'b'.repeat(40)}),requestedSha:sha,packageRunId:runId,target:'dev'}),/independent controller review/);
+});
