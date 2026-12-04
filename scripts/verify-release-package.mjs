@@ -1,6 +1,6 @@
 import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {verifySource} from './verify-source.mjs';
+import {GATE_WORKFLOW_ID,INTEGRATED_GATE_JOB,verifySource} from './verify-source.mjs';
 import {verifyPrSource} from './verify-pr-source.mjs';
 
 // Immutable source workflow reviewed in PR #224.
@@ -25,7 +25,9 @@ export async function verifyRelease({api,requestedSha,packageRunId,target,prNumb
  if(!['dev','prod'].includes(target))throw Error('Invalid release target');
  if(!/^[1-9][0-9]{5,14}$/.test(String(packageRunId)))throw Error('Release run ID is required');
  if(prNumber&&target!=='dev')throw Error('PR releases are DEV-only');
- const gate=prNumber?await verifyPrSource({api,requestedSha,prNumber}):await verifySource({api,requestedSha,publicProbe:false});
+ const gate=prNumber?await verifyPrSource({api,requestedSha,prNumber,integratedRunId:packageRunId}):
+  await verifySource({api,requestedSha,publicProbe:false,integratedDispatchRunId:target==='dev'?packageRunId:undefined});
+ if(gate.integratedPackage)return verifyIntegratedPackage({api,requestedSha,packageRunId,target,prNumber,gate});
  const wf=await api('/actions/workflows/'+WORKFLOW_ID);
  if(wf.id!==WORKFLOW_ID||wf.path!==WORKFLOW_PATH||wf.state!=='active')
   throw Error('The reviewed packaging workflow is unavailable');
@@ -64,6 +66,45 @@ export async function verifyRelease({api,requestedSha,packageRunId,target,prNumb
  }
  return {...gate,target,packageRunId:Number(packageRunId),artifactId:matching[0].id,zipDigest:matching[0].digest};
 }
+
+async function verifyIntegratedPackage({api,requestedSha,packageRunId,target,prNumber,gate}){
+ const id=Number(packageRunId);
+ if(id!==gate.gateRun)throw Error('Integrated package must come from the exact successful checks run');
+ const run=await api('/actions/runs/'+id);
+ const allowedEvent=prNumber?['pull_request','workflow_dispatch'].includes(run.event):
+  run.event==='push'||(target==='dev'&&run.event==='workflow_dispatch');
+ if(run.id!==id||run.workflow_id!==GATE_WORKFLOW_ID||run.head_sha!==requestedSha||
+    run.head_branch!==(prNumber?gate.branch:'master')||!allowedEvent||run.event!==gate.gateEvent||
+    run.conclusion!=='success'||run.status!=='completed'||run.repository?.id!==SOURCE_ID||
+    run.head_repository?.id!==SOURCE_ID||run.actor?.id!==OWNER_ID||run.triggering_actor?.id!==OWNER_ID)
+  throw Error('Integrated execution lacks immutable owner/source/event provenance');
+ const jobs=await api('/actions/runs/'+id+'/jobs?filter=latest&per_page=100');
+ if(jobs.jobs?.length!==1||jobs.jobs[0].name!==INTEGRATED_GATE_JOB||jobs.jobs[0].status!=='completed'||jobs.jobs[0].conclusion!=='success')
+  throw Error('Required integrated checks and packaging job did not succeed');
+ const artifacts=await api('/actions/runs/'+id+'/artifacts?per_page=100');
+ if((prNumber||run.event==='workflow_dispatch')&&artifacts.artifacts?.some(a=>a.name?.startsWith('roteiva-release-prod-')))
+  throw Error('A PR or manual rehearsal may not publish a PROD artifact');
+ const matching=artifacts.artifacts?.filter(a=>a.name==='roteiva-release-'+target+'-'+requestedSha);
+ const artifact=matching?.[0];
+ if(matching?.length!==1||artifact.expired!==false||artifact.workflow_run?.id!==id||
+    artifact.workflow_run?.head_sha!==requestedSha||artifact.workflow_run?.head_branch!==run.head_branch||
+    artifact.workflow_run?.repository_id!==SOURCE_ID||artifact.workflow_run?.head_repository_id!==SOURCE_ID||
+    !Number.isSafeInteger(artifact.id)||artifact.id<=0||
+    !/^sha256:[a-f0-9]{64}$/.test(artifact.digest||'')||!Number.isSafeInteger(artifact.size_in_bytes)||
+    artifact.size_in_bytes<=1000||artifact.size_in_bytes>200_000_000)
+  throw Error('Expected private, immutable, SHA-verified integrated artifact unavailable');
+ if(prNumber){
+  const latest=await api('/pulls/'+prNumber);
+  if(latest.state!=='open'||latest.head?.sha!==requestedSha||latest.head?.ref!==gate.branch||
+     latest.head?.repo?.id!==SOURCE_ID||latest.base?.repo?.id!==SOURCE_ID||latest.base?.ref!=='master')
+   throw Error('PR changed during release authorization');
+ }else{
+  const latest=await api('/branches/master');
+  if(latest.commit?.sha!==requestedSha)throw Error('Source master changed during release authorization');
+ }
+ return {...gate,target,packageRunId:id,artifactId:artifact.id,zipDigest:artifact.digest};
+}
+
 async function main(){
  const token=process.env.SOURCE_READ_TOKEN;
  if(!token)throw Error('SOURCE_READ_TOKEN is missing from protected environment');

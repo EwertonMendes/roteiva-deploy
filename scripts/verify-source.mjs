@@ -5,12 +5,16 @@ const SOURCE = 'EwertonMendes/roteiva-web';
 const SOURCE_ID = 1_422_595_328;
 const OWNER_ID = 33_728_924;
 const BRANCH = 'master';
-const WORKFLOW_ID = 428_216_408;
-const WORKFLOW_PATH = '.github/workflows/qa-production-gates.yml';
+export const GATE_WORKFLOW_ID = 428_216_408;
+export const GATE_WORKFLOW_PATH = '.github/workflows/qa-production-gates.yml';
 const FAST_GATE_BLOB = '7443a269f0e45054158449b64b32b803dd2196a2';
 // roteiva-web aaf3eac: only the five job timeout ceilings changed.
 const TIMEOUT_ONLY_GATE_BLOB = '9c10c343c6441e6cb64245b9d9b69d3ea2cf6a67';
+const INTEGRATED_GATE_BLOB = '3b0629efe2dea388da02cb14bd57729a1c562cb4';
+export const INTEGRATED_GATE_JOB = 'Release | essential checks and immutable package';
+export const isIntegratedGateWorkflow = blob => blob === INTEGRATED_GATE_BLOB;
 const WORKFLOW_BLOBS = new Set([
+  INTEGRATED_GATE_BLOB,
   FAST_GATE_BLOB,
   TIMEOUT_ONLY_GATE_BLOB,
   'd0f88c91e973838b4cda1bf49e956fcd9e1804a1',
@@ -41,6 +45,7 @@ const FAST_REQUIRED_JOBS = [
 
 export function requiredGateJobs(blob) {
   if (!isReviewedGateWorkflow(blob)) throw new Error('Unreviewed release gate workflow');
+  if (isIntegratedGateWorkflow(blob)) return [INTEGRATED_GATE_JOB];
   return [FAST_GATE_BLOB, TIMEOUT_ONLY_GATE_BLOB, 'd0f88c91e973838b4cda1bf49e956fcd9e1804a1'].includes(blob) ? FAST_REQUIRED_JOBS : REQUIRED_JOBS;
 }
 
@@ -48,7 +53,7 @@ function requireThat(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-export async function verifySource({ api, requestedSha, publicProbe }) {
+export async function verifySource({ api, requestedSha, publicProbe, integratedDispatchRunId }) {
   requireThat(/^[0-9a-f]{40}$/.test(requestedSha ?? ''), 'Supply the full lowercase release SHA.');
   const repository = await api('');
   requireThat(
@@ -72,19 +77,30 @@ export async function verifySource({ api, requestedSha, publicProbe }) {
     'The source PR does not match the approved merge policy.',
   );
 
-  const workflow = await api('/actions/workflows/' + WORKFLOW_ID);
-  requireThat(workflow.id === WORKFLOW_ID && workflow.path === WORKFLOW_PATH && workflow.state === 'active',
+  const workflow = await api('/actions/workflows/' + GATE_WORKFLOW_ID);
+  requireThat(workflow.id === GATE_WORKFLOW_ID && workflow.path === GATE_WORKFLOW_PATH && workflow.state === 'active',
     'The approved release workflow is unavailable.');
-  const revision = await api('/contents/' + WORKFLOW_PATH + '?ref=' + requestedSha);
+  const revision = await api('/contents/' + GATE_WORKFLOW_PATH + '?ref=' + requestedSha);
   requireThat(isReviewedGateWorkflow(revision.sha), 'The release workflow implementation requires controller review.');
 
-  const filters = new URLSearchParams({ branch: BRANCH, event: 'push', head_sha: requestedSha, per_page: '10' });
-  const runs = await api('/actions/workflows/' + WORKFLOW_ID + '/runs?' + filters);
-  const run = runs.workflow_runs?.find(candidate => candidate.head_sha === requestedSha &&
-    candidate.event === 'push' && candidate.head_branch === BRANCH && candidate.workflow_id === WORKFLOW_ID &&
-    candidate.head_repository?.id === SOURCE_ID && candidate.repository?.id === SOURCE_ID);
+  const integrated = isIntegratedGateWorkflow(revision.sha);
+  requireThat(!integrated || repository.private === true, 'Integrated packages require a private source.');
+  const isBound = (candidate, event) => candidate?.head_sha === requestedSha &&
+    candidate.event === event && candidate.head_branch === BRANCH && candidate.workflow_id === GATE_WORKFLOW_ID &&
+    candidate.head_repository?.id === SOURCE_ID && candidate.repository?.id === SOURCE_ID;
+  let run;
+  if(integrated && integratedDispatchRunId){
+    const dispatched = await api('/actions/runs/' + integratedDispatchRunId);
+    if(dispatched?.id === Number(integratedDispatchRunId) && isBound(dispatched, 'workflow_dispatch')) run = dispatched;
+  }
+  if(!run){
+    const filters = new URLSearchParams({ branch: BRANCH, event: 'push', head_sha: requestedSha, per_page: '10' });
+    const runs = await api('/actions/workflows/' + GATE_WORKFLOW_ID + '/runs?' + filters);
+    run = runs.workflow_runs?.find(candidate => isBound(candidate, 'push'));
+  }
   requireThat(Number.isSafeInteger(run?.id) && run.status === 'completed' && run.conclusion === 'success',
-    'The latest master-push checks for this SHA have not succeeded.');
+    integrated ? 'The required integrated source checks for this SHA have not succeeded.' :
+      'The latest master-push checks for this SHA have not succeeded.');
 
   const result = await api('/actions/runs/' + run.id + '/jobs?filter=latest&per_page=100');
   requireThat(requiredGateJobs(revision.sha).every(name => {
@@ -94,7 +110,8 @@ export async function verifySource({ api, requestedSha, publicProbe }) {
 
   const current = await api('/branches/master');
   requireThat(current.commit?.sha === requestedSha, 'Master changed during validation.');
-  return { sha: requestedSha, pullRequest: related.number, gateRun: run.id, privateSource: repository.private };
+  return { sha: requestedSha, pullRequest: related.number, gateRun: run.id, privateSource: repository.private,
+    ...(integrated ? {integratedPackage:true,gateEvent:run.event} : {}) };
 }
 
 async function run() {

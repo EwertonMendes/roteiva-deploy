@@ -1,6 +1,7 @@
 import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {verifyRelease} from './verify-release-package.mjs';
+import {GATE_WORKFLOW_ID,GATE_WORKFLOW_PATH,isIntegratedGateWorkflow,isReviewedGateWorkflow} from './verify-source.mjs';
 
 const SOURCE='EwertonMendes/roteiva-web',SOURCE_ID=1422595328;
 export async function selectDevRelease({api,liveIdentity,manual=false,verify=verifyRelease,alreadyAttempted=async()=>false}){
@@ -22,11 +23,14 @@ export async function selectDevRelease({api,liveIdentity,manual=false,verify=ver
   if(prs.some(pr=>pr.state==='open'&&pr.base?.ref==='master'&&pr.base?.repo?.id===SOURCE_ID&&pr.head?.repo?.id===SOURCE_ID))return null;
  }
  if(!manual&&await alreadyAttempted(sha))return null;
+ const revision=await api('/contents/'+GATE_WORKFLOW_PATH+'?ref='+sha);
+ if(!isReviewedGateWorkflow(revision.sha))throw Error('Source quality workflow requires controller review');
+ const integrated=isIntegratedGateWorkflow(revision.sha);
  const query=new URLSearchParams({branch:'master',head_sha:sha,status:'success',per_page:'30'});
- const data=await api('/actions/workflows/428402383/runs?'+query);
+ const data=await api('/actions/workflows/'+(integrated?GATE_WORKFLOW_ID:428402383)+'/runs?'+query);
  for(const run of data.workflow_runs||[]){
   if(run.head_sha!==sha||run.head_branch!=='master'||run.status!=='completed'||run.conclusion!=='success'||
-     !(run.event==='workflow_run'||(manual&&run.event==='workflow_dispatch')))continue;
+     !(run.event===(integrated?'push':'workflow_run')||(manual&&run.event==='workflow_dispatch')))continue;
   const artifacts=await api('/actions/runs/'+run.id+'/artifacts?per_page=100');
   if(!artifacts.artifacts?.some(a=>a.name==='roteiva-release-dev-'+sha&&!a.expired))continue;
   return verify({api,requestedSha:sha,packageRunId:run.id,target:'dev'});
