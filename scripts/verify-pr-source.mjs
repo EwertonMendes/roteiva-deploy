@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {isReviewedGateWorkflow,requiredGateJobs} from './verify-source.mjs';
+import {isIntegratedGateWorkflow,isReviewedGateWorkflow,requiredGateJobs} from './verify-source.mjs';
 const SOURCE='EwertonMendes/roteiva-web',ID=1422595328,OWNER=33728924,GATE=428216408;
-export async function verifyPrSource({api,requestedSha,prNumber}){
+export async function verifyPrSource({api,requestedSha,prNumber,integratedRunId}){
  assert.match(requestedSha||'',/^[a-f0-9]{40}$/);
  assert.match(String(prNumber||''),/^[1-9][0-9]{0,8}$/);
  const repo=await api('');
@@ -17,9 +17,11 @@ export async function verifyPrSource({api,requestedSha,prNumber}){
  assert.ok(wf.id===GATE&&wf.path==='.github/workflows/qa-production-gates.yml'&&wf.state==='active','Unexpected quality workflow');
  const revision=await api('/contents/.github/workflows/qa-production-gates.yml?ref='+requestedSha);
  assert.ok(isReviewedGateWorkflow(revision.sha),'PR quality workflow needs controller review');
+ const integrated=isIntegratedGateWorkflow(revision.sha);
+ assert.ok(!integrated||repo.private===true,'Integrated packages require a private source');
  const params=new URLSearchParams({branch:pr.head.ref,head_sha:requestedSha,per_page:'30'});
  const list=await api('/actions/workflows/'+GATE+'/runs?'+params);
- const run=list.workflow_runs?.find(r=>r.workflow_id===GATE&&r.head_sha===requestedSha&&r.head_branch===pr.head.ref&&
+ const run=list.workflow_runs?.find(r=>(!integrated||String(r.id)===String(integratedRunId))&&r.workflow_id===GATE&&r.head_sha===requestedSha&&r.head_branch===pr.head.ref&&
   r.head_repository?.id===ID&&r.repository?.id===ID&&
   (r.event==='pull_request'||(r.event==='workflow_dispatch'&&r.actor?.id===OWNER)));
  assert.ok(Number.isSafeInteger(run?.id)&&run.status==='completed'&&run.conclusion==='success','PR quality checks are not green');
@@ -29,5 +31,6 @@ export async function verifyPrSource({api,requestedSha,prNumber}){
   return matches?.length===1&&matches[0].status==='completed'&&matches[0].conclusion==='success';
  }),'Missing green PR release checks');
  await checkPr();
- return {sha:requestedSha,pullRequest:Number(prNumber),gateRun:run.id,branch:pr.head.ref,privateSource:repo.private};
+ return {sha:requestedSha,pullRequest:Number(prNumber),gateRun:run.id,branch:pr.head.ref,privateSource:repo.private,
+  ...(integrated?{integratedPackage:true,gateEvent:run.event}:{})};
 }

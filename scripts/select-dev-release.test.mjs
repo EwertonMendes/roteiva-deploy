@@ -9,7 +9,8 @@ function fixture(options={}){
   if(path==='')return {id:1422595328,full_name:'EwertonMendes/roteiva-web',default_branch:'master',private:options.private??true};
   if(path==='/branches/master')return {commit:{sha}};
   if(path.startsWith('/commits/')&&path.endsWith('/pulls?per_page=100'))return options.livePrs??[];
-  if(path.startsWith('/actions/workflows/428402383/runs?'))return {workflow_runs:[{id:100001,head_sha:sha,head_branch:'master',status:'completed',conclusion:'success',event:options.event||'workflow_run'}]};
+  if(path.startsWith('/contents/.github/workflows/qa-production-gates.yml?ref='))return {sha:options.integrated?'3b0629efe2dea388da02cb14bd57729a1c562cb4':options.gateBlob||'9ca5ebbc1c6efbf2a3910efd65e853c4b4af4d1d'};
+  if(path.startsWith('/actions/workflows/'+(options.integrated?'428216408':'428402383')+'/runs?'))return {workflow_runs:[{id:100001,head_sha:sha,head_branch:'master',status:'completed',conclusion:'success',event:options.event||(options.integrated?'push':'workflow_run')}]};
   if(path.startsWith('/actions/runs/100001/artifacts'))return {artifacts:[{name:'roteiva-release-'+(options.target||'dev')+'-'+sha,expired:options.expired??false}]};
   throw Error('Unexpected API request');
  };
@@ -61,4 +62,23 @@ test('scheduled DEV must not overwrite an open PR even when a newer master packa
 test('malformed live identity fails closed for automated publication',async()=>{
  const f=fixture();
  await assert.rejects(()=>selectDevRelease({...f,liveIdentity:{environment:'prod',projectId:'roteiva-web-dev',sha:old}}),/current DEV identity/);
+});
+
+test('selects integrated push on the existing quality workflow, with no legacy package fallback',async()=>{
+ const f=fixture({integrated:true});
+ assert.deepEqual(await selectDevRelease(f),{sha,packageRunId:100001});
+ assert.ok(f.calls.some(p=>p.startsWith('/actions/workflows/428216408/runs?')));
+ assert.ok(!f.calls.some(p=>p.includes('428402383')));
+ const stale=fixture({integrated:true,event:'workflow_run'});
+ assert.equal(await selectDevRelease(stale),null);
+});
+test('integrated manual dispatch requires an explicit DEV rehearsal instead of a scheduled run',async()=>{
+ const f=fixture({integrated:true,event:'workflow_dispatch'});
+ assert.equal(await selectDevRelease(f),null);
+ assert.deepEqual(await selectDevRelease({...f,manual:true}),{sha,packageRunId:100001});
+});
+test('unreviewed source quality workflow is never selected for automatic deployment',async()=>{
+ const f=fixture({gateBlob:'d'.repeat(40)});
+ await assert.rejects(selectDevRelease(f),/controller review/);
+ assert.ok(!f.calls.some(p=>p.startsWith('/actions/')));
 });
