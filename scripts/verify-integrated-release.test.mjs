@@ -1,9 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {GATE_WORKFLOW_ID,GATE_WORKFLOW_PATH,INTEGRATED_GATE_JOB} from './verify-source.mjs';
+import {GATE_WORKFLOW_ID,GATE_WORKFLOW_PATH,INTEGRATED_GATE_JOB,isIntegratedGateWorkflow,isReviewedGateWorkflow,requiredGateJobs} from './verify-source.mjs';
 import {verifyRelease} from './verify-release-package.mjs';
 
 const blob='3b0629efe2dea388da02cb14bd57729a1c562cb4';
+const e2eBlob='a4d2756d9615f474341511339d2ec18871919483';
 const sha='b'.repeat(40), changedSha='c'.repeat(40);
 const id=47431838454, repoId=1422595328, ownerId=33728924;
 const owner={id:ownerId}, repo={id:repoId}, other={id:42};
@@ -51,6 +52,21 @@ test('integrated master push supplies distinct DEV and PROD artifacts from one s
  assert.equal(prod.packageRunId,id);
  assert.notEqual(prod.artifactId,dev.artifactId);
  assert.ok(!f.calls.some(p=>p.includes('release-package.yml')||p.includes('428402383')));
+});
+
+test('both reviewed integrated revisions require the same single job and reject unknown digests',async()=>{
+ for(const reviewed of [blob,e2eBlob]){
+  assert.equal(isIntegratedGateWorkflow(reviewed),true);
+  assert.equal(isReviewedGateWorkflow(reviewed),true);
+  assert.deepEqual(requiredGateJobs(reviewed),[INTEGRATED_GATE_JOB]);
+  for(const target of ['dev','prod'])assert.equal((await verifyRelease(fixture({blob:reviewed,target}))).gateRun,id);
+  await assert.rejects(verifyRelease(fixture({blob:reviewed,jobs:[{...approved,conclusion:'cancelled'}]})),/required release job did not finish successfully/i);
+ }
+ const unreviewed=e2eBlob.slice(0,-1)+'4';
+ assert.equal(isIntegratedGateWorkflow(unreviewed),false);
+ assert.equal(isReviewedGateWorkflow(unreviewed),false);
+ assert.throws(()=>requiredGateJobs(unreviewed),/Unreviewed release gate workflow/);
+ await assert.rejects(verifyRelease(fixture({blob:unreviewed})),/implementation requires controller review/);
 });
 
 test('integrated owner PR events and branch-exact dispatch publish DEV only',async()=>{
