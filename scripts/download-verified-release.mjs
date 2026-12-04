@@ -7,6 +7,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {verifyRelease} from './verify-release-package.mjs';
 import {verifyFastDevPackage,verifyFastSchemaContents} from './verify-fast-dev-package.mjs';
 import {verifyReleaseControls} from './verify-release-controls.mjs';
+import {downloadImmutableArtifact} from './download-immutable-artifact.mjs';
 
 const SOURCE='EwertonMendes/roteiva-web';
 const sha=process.env.RELEASE_SHA,target=process.env.RELEASE_TARGET;
@@ -35,12 +36,10 @@ assert.ok(tmp&&resolve(tmp)!==process.cwd(),'Runner temporary directory required
 const outer=join(tmp,'roteiva-controlled-release');
 rmSync(outer,{force:true,recursive:true});mkdirSync(outer,{recursive:true,mode:0o700});
 const zip=join(outer,'artifact.zip');
-const resp=await fetch('https://api.github.com/repos/'+SOURCE+
- '/actions/artifacts/'+verified.artifactId+'/zip',{
-  headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+token},
-  redirect:'follow',signal:AbortSignal.timeout(90_000)});
-if(!resp.ok)throw Error('Verified private artifact download failed (HTTP '+resp.status+')');
-const buffer=Buffer.from(await resp.arrayBuffer());
+const buffer=await downloadImmutableArtifact({
+ url:'https://api.github.com/repos/'+SOURCE+'/actions/artifacts/'+verified.artifactId+'/zip',
+ token,
+});
 assert.ok(buffer.length<=200_000_000,'Artifact exceeds maximum allowed size');
 assert.equal('sha256:'+createHash('sha256').update(buffer).digest('hex'),verified.zipDigest,
  'GitHub SHA-256 artifact digest did not match');
