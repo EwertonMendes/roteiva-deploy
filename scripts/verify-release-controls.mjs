@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 // Independently reviewed deploy executables, lockfiles and provider configs.
 const approved = {
   dev: [
+    // Web #308: exact DEV-only private workspace image binding and additive team-avatar table.
+    '3069339b4a74b58fab5addf7f35df2f98eb8391ce6cc82bddc1b5643925bdb71',
     // Web #307: additive welcome tables, exact DEV preview route and isolated R2 bindings.
     '574ca9d31ab6f5044d5966fa5df770ff24fad8f378f6db68483c6a4bb0aeeb7a',
     'e2c0c05001622065d798a97d51c514a055c4522c0e6ec46a8ae45dc28b73ca09',
