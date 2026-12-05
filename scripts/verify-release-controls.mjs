@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 // Independently reviewed deploy executables, lockfiles and provider configs.
 const approved = {
   dev: [
+    // Web #313: controls byte-identical to the existing master DEV artifact 15913391382.
+    '16a0d7057648ac667c0042760ff80537d226ec328996b83042bfae4cc116dddf',
     // DEV rehearsal: exact independently reviewed additive table and trigger control set.
     '957cbe2b99289250d660abfe70855794a24b2a011f313241e1ea7ad5aa748262',
     // DEV rehearsal: exact reviewed control set for one additive nullable schema migration.
