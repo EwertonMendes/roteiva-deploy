@@ -13,7 +13,8 @@ const TIMEOUT_ONLY_GATE_BLOB = '9c10c343c6441e6cb64245b9d9b69d3ea2cf6a67';
 const INTEGRATED_GATE_BLOB = '3b0629efe2dea388da02cb14bd57729a1c562cb4';
 // Only the exact reviewed E2E-only revision joins the original integrated workflow.
 const INTEGRATED_E2E_GATE_BLOB = 'a4d2756d9615f474341511339d2ec18871919483';
-const INTEGRATED_GATE_BLOBS = new Set([INTEGRATED_GATE_BLOB, INTEGRATED_E2E_GATE_BLOB]);
+const INTEGRATED_LOCAL_ONLY_GATE_BLOB = 'eb838ae301e8b6dec70cb52bd95063a129ce3000';
+const INTEGRATED_GATE_BLOBS = new Set([INTEGRATED_GATE_BLOB, INTEGRATED_E2E_GATE_BLOB, INTEGRATED_LOCAL_ONLY_GATE_BLOB]);
 export const INTEGRATED_GATE_JOB = 'Release | essential checks and immutable package';
 export const isIntegratedGateWorkflow = blob => INTEGRATED_GATE_BLOBS.has(blob);
 const WORKFLOW_BLOBS = new Set([

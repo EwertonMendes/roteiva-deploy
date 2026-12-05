@@ -5,7 +5,7 @@ import {cpSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,lstatSync,writeFil
 import {join,relative} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 const SOURCE='EwertonMendes/roteiva-backoffice',SOURCE_ID=1476869792,OWNER_ID=33728924,WORKFLOW_ID=434837842,WORKFLOW_PATH='.github/workflows/ci.yml';
-const REVIEWED_WORKFLOW_BLOBS=new Set(['5dda32b267736497db563112d1943e173f6a0958']);
+const REVIEWED_WORKFLOW_BLOBS=new Set(['5dda32b267736497db563112d1943e173f6a0958','92fa9d7bc24591dbf7ab3864c11363dc97df37a9']);
 const hash=data=>createHash('sha256').update(data).digest('hex');
 const MAX_ZIP_BYTES=50_000_000;
 const extractor=fileURLToPath(new URL('./extract-backoffice-release.py',import.meta.url));
