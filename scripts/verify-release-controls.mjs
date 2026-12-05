@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 // Independently reviewed deploy executables, lockfiles and provider configs.
 const approved = {
   dev: [
+    // DEV rehearsal: exact independently reviewed additive table and trigger control set.
+    '957cbe2b99289250d660abfe70855794a24b2a011f313241e1ea7ad5aa748262',
     // DEV rehearsal: exact reviewed control set for one additive nullable schema migration.
     '66f082a993e3495b3161267752e82b04c6cdfa74555dafcddc549c3dee382e3d',
     // Web #308: exact DEV-only private workspace image binding and additive team-avatar table.
