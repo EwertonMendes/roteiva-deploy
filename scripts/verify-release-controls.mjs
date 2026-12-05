@@ -34,6 +34,8 @@ const approved = {
     '45b2b9e5d70fbe1a5e4d0f95deaa41d8cf733f400f32c0e6854c9f6abb2cb70b',
     // DEV only: web #280; exact ws 8.23.1 security override and lockfile, all other controls unchanged.
     'd14ab84e670a6aa65de2ae54b4fb42f1d9f30e60886b19078d1ae65ea7a355a2',
+    // Web #303 DEV only: exact preview rewrite, frame ancestors and noindex. Other controls unchanged.
+    '472ef68bc0ee6e8399b79b897fa456aa02aae70f48663ef249eed224873791c4',
   ],
   prod: [
     '688c83854902ac52c30503d4e8dabf880dbbf87ac84950b3882ba5c99450d150',
