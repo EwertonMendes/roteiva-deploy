@@ -44,6 +44,8 @@ const approved = {
     '1974ca0c3337527c7bc78f46f9d2a31965cda55390b000b032387edb903baf33',
   ],
   prod: [
+    // Web #309: adds dedicated private workspace R2 bindings, no migration or executable changes.
+    '5621950b0e08398b5e713191375542d71f4485e41bceb2ea7e914a7f46a5426c',
     // Web #307: same additive migration, exact PROD preview route, private PROD campaign bucket.
     'fc4534f401ac29fa20aed98a5de2240532dafa75392814d624da2aec1767836c',
     '688c83854902ac52c30503d4e8dabf880dbbf87ac84950b3882ba5c99450d150',
