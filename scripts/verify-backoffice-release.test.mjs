@@ -22,6 +22,9 @@ test('PR artifact is DEV only, checked against private source and exact head',as
  })[path];
  const args={api,sha,target:'dev',runId:'123',prNumber:'1'};
  assert.equal((await verifyBackofficeRelease(args)).artifactId,9);
+ const withBlob=sha=>async path=>path.startsWith('/contents/.github/workflows/ci.yml?')?{sha}:api(path);
+ assert.equal((await verifyBackofficeRelease({...args,api:withBlob('92fa9d7bc24591dbf7ab3864c11363dc97df37a9')})).artifactId,9);
+ await assert.rejects(verifyBackofficeRelease({...args,api:withBlob('0'.repeat(40))}),/independent controller review/);
  await assert.rejects(verifyBackofficeRelease({...args,target:'prod'}));
  await assert.rejects(verifyBackofficeRelease({...args,sha:'b'.repeat(40)}));
  await assert.rejects(verifyBackofficeRelease({...args,api:async path=>path===''?{...(await api(path)),private:false}:api(path)}));
