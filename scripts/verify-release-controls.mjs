@@ -36,6 +36,8 @@ const approved = {
     'd14ab84e670a6aa65de2ae54b4fb42f1d9f30e60886b19078d1ae65ea7a355a2',
     // Web #303 DEV only: exact preview rewrite, frame ancestors and noindex. Other controls unchanged.
     '472ef68bc0ee6e8399b79b897fa456aa02aae70f48663ef249eed224873791c4',
+    // Welcome upload DEV only: adds the exact private campaign R2 binding; no workspace or PROD binding.
+    '1974ca0c3337527c7bc78f46f9d2a31965cda55390b000b032387edb903baf33',
   ],
   prod: [
     '688c83854902ac52c30503d4e8dabf880dbbf87ac84950b3882ba5c99450d150',
