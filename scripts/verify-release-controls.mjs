@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 // Independently reviewed deploy executables, lockfiles and provider configs.
 const approved = {
   dev: [
+    // Web #307: additive welcome tables, exact DEV preview route and isolated R2 bindings.
+    '574ca9d31ab6f5044d5966fa5df770ff24fad8f378f6db68483c6a4bb0aeeb7a',
     'e2c0c05001622065d798a97d51c514a055c4522c0e6ec46a8ae45dc28b73ca09',
     // Adds the exact review-list revision migration to the additive migration guard.
     '01897cbb0a4538c4c096de37446e4a49d9d0a14757445529f05728fc0a8026f7',
@@ -40,6 +42,8 @@ const approved = {
     '1974ca0c3337527c7bc78f46f9d2a31965cda55390b000b032387edb903baf33',
   ],
   prod: [
+    // Web #307: same additive migration, exact PROD preview route, private PROD campaign bucket.
+    'fc4534f401ac29fa20aed98a5de2240532dafa75392814d624da2aec1767836c',
     '688c83854902ac52c30503d4e8dabf880dbbf87ac84950b3882ba5c99450d150',
     // Same reviewed additive migration as DEV, with the production configuration.
     'de808f12894c50f8d32d432446ada76be888e6ff7d215c60b2cf4eeecbc97445',
