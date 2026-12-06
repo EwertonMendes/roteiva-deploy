@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 // Independently reviewed deploy executables, lockfiles and provider configs.
 const approved = {
   dev: [
+    // Exact DEV-only control set after owner review of migration 0085.
+    'a198889f4ba0241d3d5e0283ed5c8c87ce8dd54b43ee35fc35bf48ceeded393a',
     // Web #313: controls byte-identical to the existing master DEV artifact 15913391382.
     '16a0d7057648ac667c0042760ff80537d226ec328996b83042bfae4cc116dddf',
     // DEV rehearsal: exact independently reviewed additive table and trigger control set.
