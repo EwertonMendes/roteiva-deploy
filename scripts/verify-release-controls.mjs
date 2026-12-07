@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 // Independently reviewed deploy executables, lockfiles and provider configs.
 const approved = {
   dev: [
+    // Team schema review: exact controls; confirm against immutable source artifact before merge.
+    'caaaf8d3b3bd11a4cd6d3594a65a35694b7c96e949eaeee6f1871bc5bb291948',
     // DEV rehearsal only: integrates previously reviewed R2 bindings and exact additive migration pins.
     '625973d48c0be7431b450239f00537c0693994cb4d2ad96785db71d0e402bba1',
     // Exact DEV-only control set after owner review of migration 0085.
@@ -54,6 +56,8 @@ const approved = {
     '1974ca0c3337527c7bc78f46f9d2a31965cda55390b000b032387edb903baf33',
   ],
   prod: [
+    // Team schema review: exact controls; confirm against immutable source artifact before merge.
+    '6e574e7545ab6760d073ad5abb701c67735ac893b4f75523ba196fbdf48ef999',
     // Web #309: adds dedicated private workspace R2 bindings, no migration or executable changes.
     '5621950b0e08398b5e713191375542d71f4485e41bceb2ea7e914a7f46a5426c',
     // Web #307: same additive migration, exact PROD preview route, private PROD campaign bucket.
