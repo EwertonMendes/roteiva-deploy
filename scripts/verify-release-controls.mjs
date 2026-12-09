@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 // Independently reviewed deploy executables, lockfiles and provider configs.
 const approved = {
   dev: [
+    // DEV only: pin the exact package with the reviewed Hosting response headers.
+    '20aae937e847d5da4685eb401fe79810551c16bc9d1fca9bd9f7ae51270dc7af',
     // Team schema review: exact controls; confirm against immutable source artifact before merge.
     'caaaf8d3b3bd11a4cd6d3594a65a35694b7c96e949eaeee6f1871bc5bb291948',
     // DEV rehearsal only: integrates previously reviewed R2 bindings and exact additive migration pins.
