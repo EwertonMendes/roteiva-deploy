@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 // Independently reviewed deploy executables, lockfiles and provider configs.
 const approved = {
   dev: [
-    // DEV-only candidate for Roteiva Connect Team review (web #332, 9ea35e8).
+    // DEV-only Roteiva Connect Team review; exact web #332 artifact in controller PR #77.
     '7b725fcba1f43fa4f48f67e128ee6a076f6ad33a37df94e9764feeac416d3bf2',
     // DEV only: pin the exact package with the reviewed Hosting response headers.
     '20aae937e847d5da4685eb401fe79810551c16bc9d1fca9bd9f7ae51270dc7af',
