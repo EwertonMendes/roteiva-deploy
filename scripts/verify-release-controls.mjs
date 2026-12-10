@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 // Independently reviewed deploy executables, lockfiles and provider configs.
 const approved = {
   dev: [
+    // DEV-only Web #334 candidate with DEV Connect flags; independently review artifact 16356484228 before merging.
+    'e3f1e16ddba96de9d14f1a5d0790cba689e759c1ced239cd4cfc5cbab2ea008b',
     // DEV-only Roteiva Connect Team review; exact web #332 artifact in controller PR #77.
     '7b725fcba1f43fa4f48f67e128ee6a076f6ad33a37df94e9764feeac416d3bf2',
     // DEV only: pin the exact package with the reviewed Hosting response headers.
