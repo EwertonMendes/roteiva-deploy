@@ -104,7 +104,8 @@ const content = /^(?:api\/worker\.js|api\/migrations\/\d{4}_[a-z0-9_]+\.sql|fire
 export function releaseControlFingerprint(files, target) {
   const reviewed = [];
   for (const {path, sha256} of files) {
-    if (controls.test(path) || (target === 'prod' && path === 'firebase.site.prod.json')) {
+    if (target === 'prod' && /^mcp\/(?:issuer|server)\.worker\.js$/.test(path)) continue;
+    if (controls.test(path) || (target === 'prod' && (path === 'firebase.site.prod.json' || /^mcp\/(?:issuer|server)\.wrangler\.jsonc$/.test(path)))) {
       reviewed.push([path, sha256]);
     } else if (!content.test(path) && !(target === 'prod' && /^dist-site\/.+$/.test(path))) {
       throw new Error('Unexpected file in the deployment package.');
