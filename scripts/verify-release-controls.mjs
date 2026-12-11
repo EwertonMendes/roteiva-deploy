@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 // Independently reviewed deploy executables, lockfiles and provider configs.
 const approved = {
   dev: [
+    // Web #338: exact staged source controls from immutable release 48818677202, DEV artifact 16541165749.
+    '7a64f979ca58b72a9fc5afbe660201bd490d305c2c1d5f2a68abd2f34d7e880d',
     // DEV-only Web #334 candidate with DEV Connect flags; independently review artifact 16356484228 before merging.
     'e3f1e16ddba96de9d14f1a5d0790cba689e759c1ced239cd4cfc5cbab2ea008b',
     // DEV-only Roteiva Connect Team review; exact web #332 artifact in controller PR #77.
@@ -62,6 +64,8 @@ const approved = {
     '1974ca0c3337527c7bc78f46f9d2a31965cda55390b000b032387edb903baf33',
   ],
   prod: [
+    // Web #338: exact disabled MCP controls from immutable release 48818677202, PROD artifact 16539188631.
+    '2240c2b6d809499364bc7f74822f866491c90f1117dca2586bbde2a7a85ff838',
     // Team schema review: exact controls; confirm against immutable source artifact before merge.
     '6e574e7545ab6760d073ad5abb701c67735ac893b4f75523ba196fbdf48ef999',
     // Web #309: adds dedicated private workspace R2 bindings, no migration or executable changes.
