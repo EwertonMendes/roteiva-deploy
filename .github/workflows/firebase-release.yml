@@ -428,6 +428,10 @@ jobs:
         working-directory: ${{ steps.bundle.outputs.release_path }}
         env:
           MCP_STAGE_APPROVED: 'true'
+          ROTEIVA_MCP_ACTOR_SIGNER_JSON: ${{ secrets.ROTEIVA_MCP_ACTOR_SIGNER_JSON }}
+          ROTEIVA_MCP_FIREBASE_PROJECTOR_JSON: ${{ secrets.ROTEIVA_MCP_FIREBASE_PROJECTOR_JSON }}
+          ROTEIVA_MCP_FIREBASE_API_KEY: ${{ secrets.ROTEIVA_MCP_FIREBASE_API_KEY }}
+          ROTEIVA_MCP_ENCRYPTION_KEY: ${{ secrets.ROTEIVA_MCP_ENCRYPTION_KEY }}
         run: node "$GITHUB_WORKSPACE/scripts/publish-staged-mcp.mjs"
 
   firebase:

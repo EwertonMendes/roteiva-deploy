@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {basename} from 'node:path';
 import {stagedMcpWorkers} from './stage-mcp-config.mjs';
-import {assertStageRequest} from './publish-staged-mcp.mjs';
+import {assertStageRequest,workerSecretPlan} from './publish-staged-mcp.mjs';
 import {releaseControlFingerprint} from './verify-release-controls.mjs';
 
 const config=(kind)=>({name:kind==='issuer'?'roteiva-mcp-issuer-prod':'roteiva-mcp-prod',
@@ -28,4 +28,20 @@ test('MCP config hashes participate in independent PROD review and are forbidden
  assert.notEqual(releaseControlFingerprint(mcp,'prod'),releaseControlFingerprint([],'prod'));
  assert.throws(()=>releaseControlFingerprint(mcp,'dev'));
  assert.throws(()=>releaseControlFingerprint([{path:'mcp/other.worker.js',sha256:'x'}],'prod'));
+});
+
+test('passes only issuer keys to the issuer and encrypting material to the server',()=>{
+ const env={
+  ROTEIVA_MCP_ACTOR_SIGNER_JSON:JSON.stringify({type:'service_account',project_id:'roteiva-web-prod',client_email:'roteiva-mcp-actor-signer@roteiva-web-prod.iam.gserviceaccount.com',private_key:'fixture'}),
+  ROTEIVA_MCP_FIREBASE_PROJECTOR_JSON:JSON.stringify({uid:'roteiva-connect-projector-prod',googleSubject:'123456789',refresh:'fixture'}),
+  ROTEIVA_MCP_FIREBASE_API_KEY:'AIza'+'x'.repeat(36)+'\n',
+  ROTEIVA_MCP_ENCRYPTION_KEY:'a'.repeat(43)+'\n',
+  ROTEIVA_MCP_IDENTITY_READER_JSON:'preserve for a separate approved release'
+ };
+ const [issuer,server]=workerSecretPlan(env);
+ assert.deepEqual(Object.keys(issuer).sort(),['FIREBASE_API_KEY','ROTEIVA_ACTOR_SIGNER_JSON','ROTEIVA_PROJECTOR_JSON']);
+ assert.deepEqual(Object.keys(server).sort(),['FIREBASE_API_KEY','MCP_ENCRYPTION_KEY']);
+ assert.equal(server.MCP_ENCRYPTION_KEY.length,43);
+ assert.throws(()=>workerSecretPlan({...env,ROTEIVA_MCP_FIREBASE_PROJECTOR_JSON:'{"uid":"roteiva-connect-projector-dev"}'}));
+ assert.throws(()=>workerSecretPlan({...env,ROTEIVA_MCP_ENCRYPTION_KEY:''}));
 });
