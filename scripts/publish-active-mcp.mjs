@@ -70,19 +70,29 @@ function deploy({config,entry,api=false,values}) {
  }finally{if(file)unlinkSync(file);if(directory)rmdirSync(directory);}
 }
 
-async function smoke(){
- const health=await fetch(origin+'/health',{redirect:'error',signal:AbortSignal.timeout(12_000)});
+export async function smoke(fetcher=fetch){
+ const request=(path,init={})=>fetcher(origin+path,{...init,redirect:'error',signal:AbortSignal.timeout(12_000)});
+ const health=await request('/health');
  assert.equal(health.status,200);
  assert.equal((await health.json()).status,'ok');
- const metadata=await fetch(origin+'/.well-known/oauth-protected-resource/mcp',{redirect:'error',signal:AbortSignal.timeout(12_000)});
+ const metadata=await request('/.well-known/oauth-protected-resource/mcp');
  assert.equal(metadata.status,200);
  const info=await metadata.json();
  assert.equal(info.resource,origin+'/mcp');
  assert.deepEqual(info.authorization_servers,[origin]);
- const result=await fetch(origin+'/mcp',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json, text/event-stream'},
-  body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}}),redirect:'error',signal:AbortSignal.timeout(12_000)});
- await result.body?.cancel();
- assert.equal(result.status,401,'MCP must reject requests without authenticated OAuth');
+ const rpc=(id,method,params)=>request('/mcp',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json, text/event-stream'},
+  body:JSON.stringify({jsonrpc:'2.0',id,method,params})});
+ const catalog=await rpc(1,'tools/list',{});
+ assert.equal(catalog.status,200,'Public MCP discovery must list schemas without account data');
+ const tools=(await catalog.json()).result?.tools;
+ assert.ok(Array.isArray(tools)&&tools.some(t=>t.name==='list_projects'));
+ assert.ok(tools.every(t=>Array.isArray(t.securitySchemes)&&t.securitySchemes.length===1&&t.securitySchemes[0].type==='oauth2'&&
+  Array.isArray(t.securitySchemes[0].scopes)&&t.securitySchemes[0].scopes.length>0),'Every discovered production tool must require OAuth');
+ const result=await rpc(2,'tools/call',{name:'list_projects',arguments:{}});
+ assert.equal(result.status,401,'MCP must reject tool execution without authenticated OAuth');
+ assert.match(result.headers.get('WWW-Authenticate')??'',/^Bearer /i);
+ assert.ok((result.headers.get('WWW-Authenticate')??'').includes(origin+'/.well-known/oauth-protected-resource/mcp'),'Missing canonical OAuth challenge');
+ assert.equal((await result.json()).error,'authentication_required');
 }
 
 async function main(){
