@@ -68,6 +68,8 @@ const approved = {
     '1974ca0c3337527c7bc78f46f9d2a31965cda55390b000b032387edb903baf33',
   ],
   prod: [
+    // Phase 1: web #348 / #349 retention and Drive safety; existing app privacy routes intentionally remain.
+    '2e316982cf40f6a045cc96b70c8a028fa7357460b82091ea463fc6011dab87ad',
     // Web #347 / #348 / #349: exact combined Hosting controls and default-off MCP 60-day capability.
     'ffed64ee9aa63fe124b0c6398c15ff0689d7ca638c5cce80139efdbe36479a8b',
     // Web #343: exact active PROD artifact 16555608606; consent route restores strict-origin only.

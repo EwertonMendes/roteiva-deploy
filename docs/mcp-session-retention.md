@@ -2,7 +2,7 @@
 
 The release does not accept arbitrary cron, database destinations, or SQL. The sealed web artifact carries only a **false** capability flag; the protected workflow computes the server configuration. The issuer and application configuration are never modified to enable this job.
 
-1. Confirm the website/controller PRs passed, build the current owner/master SHA using the reviewed immutable release workflow, and independently verify the package provenance and active PROD control fingerprint. The pins are for the final combination of web #347, #348 and #349. Do not publish the intermediate controls. The separate canonical site privacy update must be live before deploying the web redirects.
+1. Confirm the website/controller PRs passed, build the current owner/master SHA using the reviewed immutable release workflow, and independently verify the package provenance and active PROD control fingerprint. Phase 1 activates web #348 and #349 together, retaining the existing app privacy routes. After verifying production and publishing the complete canonical site privacy policy, phase 2 adds web #347 with the combined exact controls. Neither phase accepts a legal-only package.
 2. Run the protected release for that exact package:
    ```sh
    gh workflow run firebase-release.yml --repo EwertonMendes/roteiva-deploy --ref master \
