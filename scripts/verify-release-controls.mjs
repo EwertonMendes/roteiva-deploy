@@ -66,6 +66,8 @@ const approved = {
     '1974ca0c3337527c7bc78f46f9d2a31965cda55390b000b032387edb903baf33',
   ],
   prod: [
+    // Web #341: exact production activation artifact 16552541092 from owner master run 48838134187.
+    'aceb101da758e4290b31d924aa55f707397403ef5747c957f7829adf5fbaa333',
     // Web #340: exact reviewed migration-policy update, MCP stays disabled; run 48833441635, PROD artifact 16550252031.
     '117ad053f73067a868db9b6b298dd61d68cad434d9ed4f7c47c04d0a2b247c6f',
     // Web #338: exact disabled MCP controls from immutable release 48818677202, PROD artifact 16539188631.
