@@ -130,10 +130,11 @@ async function main(){
  if(phase==='api')deploy({config:'api/wrangler.jsonc',entry:'api/worker.js',api:true,values});
  else {
   const retention=await prepareRetention(env,configs,{apply:true});
+  if(retention.enabled)console.log('Production connector-only D1 marker and retention schema verified.');
   deploy({config:'mcp/issuer.wrangler.jsonc',entry:'mcp/issuer.worker.js'});
   deploy({config:'mcp/server.wrangler.jsonc',entry:'mcp/server.worker.js',values,reviewedServer:retention.server});
   await verifyRetentionSchedule(env,retention.enabled);
-  console.log('Production MCP retention cron verified: '+(retention.enabled?'enabled':'paused'));
+  console.log('Production MCP retention cron and active flag verified: '+(retention.enabled?'enabled':'paused'));
   for(let i=0;i<12;i++){
     try{await smoke();console.log('Production MCP published; public discovery and authentication enforcement verified.');return;}catch(e){
       if(i===11)throw new Error('The new production MCP did not pass its HTTPS authentication smoke; verify deployment and DNS status.');

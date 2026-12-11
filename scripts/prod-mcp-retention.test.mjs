@@ -15,7 +15,7 @@ function fixture(t,{scheduled=[],mode='enable',env='prod',marker='prod',capabili
   server:{name:'roteiva-mcp-prod',vars:{ROTEIVA_MCP_ENABLED:'true',[mcpRetentionBinding]:capability},d1_databases:[{...db,binding:'MCP_DB'}]},issuer:{vars:{}}};
  const vars={RELEASE_TARGET:env,MCP_ACTIVATE:'true',MCP_RETENTION:mode,CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),
   CLOUDFLARE_API_TOKEN:'fixture',CLOUDFLARE_D1_DATABASE_ID:'app-db'};
- const calls=[];
+ const calls=[],runtime={flag:scheduled.length>0?'true':'false'};
  const updated=()=>sql.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name LIKE 'connect%retention%'").get().n;
  const fetcher=async(url,o)=>{
   assert.ok(url.startsWith('https://api.cloudflare.com/client/v4/accounts/'+'a'.repeat(32)));
@@ -23,6 +23,9 @@ function fixture(t,{scheduled=[],mode='enable',env='prod',marker='prod',capabili
   calls.push([url,o.method]);
   if(url.endsWith('/workers/scripts/roteiva-mcp-prod/schedules')){
    assert.equal(o.method,'GET');return Response.json({success:true,result:{schedules:scheduled.map(cron=>({cron}))}});
+  }
+  if(url.endsWith('/workers/scripts/roteiva-mcp-prod/settings')){
+   assert.equal(o.method,'GET');return Response.json({success:true,result:{bindings:[{name:mcpRetentionBinding,type:'plain_text',text:runtime.flag}]}});
   }
   assert.ok(url.endsWith('/d1/database/'+id+'/query'));assert.equal(o.method,'POST');
   const q=JSON.parse(o.body).sql;
@@ -32,7 +35,7 @@ function fixture(t,{scheduled=[],mode='enable',env='prod',marker='prod',capabili
   return Response.json({success:true,result:[{success:true,results}]});
  };
  const plan=apply=>prepareRetention(vars,configs,{apply,fetcher});
- return {vars,configs,plan,calls,updated,sql,fetcher,scheduled};
+ return {vars,configs,plan,calls,updated,sql,fetcher,scheduled,runtime};
 }
 test('preflight is read-only, protected activation applies just the idempotent dedicated schema and exact server cron',async t=>{
  const x=fixture(t);
@@ -67,6 +70,7 @@ test('verify live schedule without mutation; bounded convergence fails closed',a
  const x=fixture(t,{scheduled:[mcpRetentionCron]});
  await verifyRetentionSchedule(x.vars,true,{fetcher:x.fetcher,attempts:1});
  await assert.rejects(verifyRetentionSchedule(x.vars,false,{fetcher:x.fetcher,attempts:1}),/did not converge/);
+ x.runtime.flag='false';await assert.rejects(verifyRetentionSchedule(x.vars,true,{fetcher:x.fetcher,attempts:1}),/did not converge/);
  x.scheduled.length=0;await verifyRetentionSchedule(x.vars,false,{fetcher:x.fetcher,attempts:1});
  assert.ok(x.calls.every(([,method])=>method==='GET'));
 });

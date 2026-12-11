@@ -5,6 +5,7 @@ export const mcpRetentionBinding='MCP_SESSION_RETENTION_ENABLED';
 const databaseId='ea4637b0-5021-4f3e-9d8b-39c44366d30d';
 const serverName='roteiva-mcp-prod';
 const schedulePath='/workers/scripts/'+serverName+'/schedules';
+const settingsPath='/workers/scripts/'+serverName+'/settings';
 const d1Path='/d1/database/'+databaseId+'/query';
 const marker={environment:'prod',firebase_project:'roteiva-web-prod',mcp_origin:'https://mcp.roteiva.com'};
 // The only write statements allowed. Must match web integrations/mcp/dev/retention-schema.sql.
@@ -78,9 +79,14 @@ export async function prepareRetention(env,configs,{apply=false,fetcher=fetch}={
 export async function verifyRetentionSchedule(env,enabled,{fetcher=fetch,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),attempts=16}={}){
  const request=cloudflare(env,fetcher);
  for(let i=0;i<attempts;i++){
-  if(await schedules(request)===enabled)return;
+  if(await schedules(request)===enabled){
+   const bindings=(await request(settingsPath))?.bindings;
+   assert.ok(Array.isArray(bindings),'Active MCP settings unavailable');
+   const flag=bindings.filter(x=>x.name===mcpRetentionBinding);
+   if(enabled===false&&flag.length===0||flag.length===1&&flag[0].type==='plain_text'&&flag[0].text===String(enabled))return;
+  }
   if(i+1<attempts)await pause(20_000);
  }
- throw new Error('Production dedicated MCP cron did not converge to the reviewed setting');
+ throw new Error('Production dedicated MCP cron or active flag did not converge to the reviewed setting');
 }
 
