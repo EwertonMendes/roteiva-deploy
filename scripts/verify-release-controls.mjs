@@ -66,6 +66,8 @@ const approved = {
     '1974ca0c3337527c7bc78f46f9d2a31965cda55390b000b032387edb903baf33',
   ],
   prod: [
+    // Web #348: exact previously approved active PROD controls plus the default-off MCP 60-day worker capability.
+    '2e316982cf40f6a045cc96b70c8a028fa7357460b82091ea463fc6011dab87ad',
     // Web #343: exact active PROD artifact 16555608606; consent route restores strict-origin only.
     'fd95cdee7307cb5bd91c7b09a47b069ad2914131f67aea90e36b0f5409d4db9d',
     // Web #341: exact production activation artifact 16552541092 from owner master run 48838134187.

@@ -4,6 +4,7 @@ import {mkdtempSync,readFileSync,rmdirSync,unlinkSync,writeFileSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {prepareRetention,verifyRetentionSchedule} from './prod-mcp-retention.mjs';
 import {readMcpConfigs,verifyMcpActivationIntent} from './verify-mcp-activation.mjs';
 
 const origin='https://mcp.roteiva.com';
@@ -53,11 +54,11 @@ async function guardCloudflare(env,{mustNotBePublic=false}={}) {
  }));
 }
 
-function deploy({config,entry,api=false,values}) {
+function deploy({config,entry,api=false,values,reviewedServer}) {
  const runnerEnv=Object.fromEntries(Object.entries(process.env).filter(([name])=>!name.startsWith('ROTEIVA_MCP_')));
  const args=[resolve('api/node_modules/wrangler/bin/wrangler.js'),'deploy',entry,'--config',config,'--no-bundle'];
  if(api)args.push('--env','prod');
- let file,directory;
+ let file,directory,serverConfig;
  try{
    if(values){
     directory=mkdtempSync(join(tmpdir(),'roteiva-mcp-private-'));
@@ -65,9 +66,17 @@ function deploy({config,entry,api=false,values}) {
     writeFileSync(file,JSON.stringify(values),{mode:0o600,flag:'wx'});
     args.push('--secrets-file',file);
    }
+   if(reviewedServer){
+     if(config!=='mcp/server.wrangler.jsonc'||entry!=='mcp/server.worker.js'||api)throw new Error('Unexpected retention deployment destination');
+     // Keep the derived file beside its reviewed entrypoint so relative paths
+     // never resolve outside the sealed package.
+     serverConfig=resolve('mcp/.protected-retention.wrangler.jsonc');
+     writeFileSync(serverConfig,JSON.stringify(reviewedServer),{mode:0o600,flag:'wx'});
+     args[args.indexOf('--config')+1]=serverConfig;
+   }
    const child=spawnSync(process.execPath,args,{env:runnerEnv,stdio:['ignore','ignore','ignore']});
    assert.equal(child.status,0,'Protected Worker deployment failed; secret output suppressed');
- }finally{if(file)unlinkSync(file);if(directory)rmdirSync(directory);}
+ }finally{if(serverConfig)unlinkSync(serverConfig);if(file)unlinkSync(file);if(directory)rmdirSync(directory);}
 }
 
 export async function smoke(fetcher=fetch){
@@ -112,6 +121,7 @@ async function main(){
   activationSecrets('api',env);
   activationSecrets('endpoints',env);
   await guardCloudflare(env);
+  await prepareRetention(env,configs);
   console.log('MCP stage, production credentials and release intent verified.');
   return;
  }
@@ -119,8 +129,11 @@ async function main(){
  const values=activationSecrets(phase,env);
  if(phase==='api')deploy({config:'api/wrangler.jsonc',entry:'api/worker.js',api:true,values});
  else {
+  const retention=await prepareRetention(env,configs,{apply:true});
   deploy({config:'mcp/issuer.wrangler.jsonc',entry:'mcp/issuer.worker.js'});
-  deploy({config:'mcp/server.wrangler.jsonc',entry:'mcp/server.worker.js',values});
+  deploy({config:'mcp/server.wrangler.jsonc',entry:'mcp/server.worker.js',values,reviewedServer:retention.server});
+  await verifyRetentionSchedule(env,retention.enabled);
+  console.log('Production MCP retention cron verified: '+(retention.enabled?'enabled':'paused'));
   for(let i=0;i<12;i++){
     try{await smoke();console.log('Production MCP published; public discovery and authentication enforcement verified.');return;}catch(e){
       if(i===11)throw new Error('The new production MCP did not pass its HTTPS authentication smoke; verify deployment and DNS status.');
