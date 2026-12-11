@@ -66,6 +66,8 @@ const approved = {
     '1974ca0c3337527c7bc78f46f9d2a31965cda55390b000b032387edb903baf33',
   ],
   prod: [
+    // Web #343: exact active PROD artifact 16555608606; consent route restores strict-origin only.
+    'fd95cdee7307cb5bd91c7b09a47b069ad2914131f67aea90e36b0f5409d4db9d',
     // Web #341: exact production activation artifact 16552541092 from owner master run 48838134187.
     'aceb101da758e4290b31d924aa55f707397403ef5747c957f7829adf5fbaa333',
     // Web #340: exact reviewed migration-policy update, MCP stays disabled; run 48833441635, PROD artifact 16550252031.
