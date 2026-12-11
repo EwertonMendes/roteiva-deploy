@@ -61,6 +61,11 @@ on:
         description: Publish the separately reviewed active MCP artifact (PROD only)
         type: boolean
         default: false
+      mcp_retention:
+        description: Preserve, enable or pause the reviewed MCP retention cron (active PROD MCP release only)
+        type: choice
+        options: [preserve, enable, pause]
+        default: preserve
       mcp_stage:
         description: Stage disabled Roteiva MCP Workers (PROD approval required)
         type: boolean
@@ -180,6 +185,7 @@ jobs:
           CONFIRMATION: ${{ inputs.confirmation }}
           MCP_STAGE: ${{ inputs.mcp_stage }}
           MCP_ACTIVATE: ${{ inputs.mcp_activate }}
+          MCP_RETENTION: ${{ inputs.mcp_retention }}
           FRONTEND_ONLY: ${{ inputs.frontend_only }}
           DOMAIN_CUTOVER: ${{ inputs.domain_cutover }}
           BILLING_SCHEMA: ${{ inputs.billing_schema }}
@@ -191,6 +197,11 @@ jobs:
             if [ "$flag" = true ]; then partial=$((partial+1)); fi
           done
           test "$partial" -le 1
+          case "${MCP_RETENTION:-preserve}" in
+            preserve) ;;
+            enable|pause) test "$MCP_ACTIVATE" = true ;;
+            *) exit 1 ;;
+          esac
           if [ "$MCP_ACTIVATE" = true ]; then
             test "$MCP_STAGE" != true
             test "$TARGET" = production
@@ -315,6 +326,7 @@ jobs:
       FAST_DEV: ${{ inputs.operation == 'fast-dev' }}
       RELEASE_TARGET: ${{ inputs.target == 'production' && 'prod' || 'dev' }}
       MCP_ACTIVATE: ${{ inputs.mcp_activate }}
+      MCP_RETENTION: ${{ inputs.mcp_retention }}
       DOMAIN_CUTOVER: ${{ inputs.domain_cutover }}
       OPERATION: ${{ inputs.operation }}
       WRANGLER_SEND_METRICS: 'false'
@@ -431,6 +443,7 @@ jobs:
       PACKAGE_RUN_ID: ${{ needs.preflight.outputs.package_run }}
       RELEASE_TARGET: prod
       MCP_ACTIVATE: 'true'
+      MCP_RETENTION: ${{ inputs.mcp_retention }}
       PRODUCTION_BILLING_ENABLED: ${{ vars.PRODUCTION_BILLING_ENABLED }}
       PRODUCTION_BILLING_CHECKOUT_ENABLED: ${{ vars.PRODUCTION_BILLING_CHECKOUT_ENABLED }}
       PRODUCTION_BILLING_PIX_ENABLED: ${{ vars.PRODUCTION_BILLING_PIX_ENABLED }}
@@ -533,6 +546,7 @@ jobs:
       FAST_DEV: ${{ inputs.operation == 'fast-dev' }}
       RELEASE_TARGET: ${{ inputs.target == 'production' && 'prod' || 'dev' }}
       MCP_ACTIVATE: ${{ inputs.mcp_activate }}
+      MCP_RETENTION: ${{ inputs.mcp_retention }}
       DOMAIN_CUTOVER: ${{ inputs.domain_cutover }}
       PRODUCTION_BILLING_ENABLED: ${{ vars.PRODUCTION_BILLING_ENABLED }}
       PRODUCTION_BILLING_CHECKOUT_ENABLED: ${{ vars.PRODUCTION_BILLING_CHECKOUT_ENABLED }}
