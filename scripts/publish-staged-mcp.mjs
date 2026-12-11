@@ -3,6 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {stagedMcpWorkers} from './stage-mcp-config.mjs';
+import {createStageProof,stageWorker} from './stage-mcp-proof.mjs';
 
 export function assertStageRequest(env) {
   assert.equal(env.RELEASE_TARGET,'prod');
@@ -38,23 +39,6 @@ export function workerSecretPlan(env) {
   return entries;
 }
 
-async function assertNotLive(env) {
-  const base='https://api.cloudflare.com/client/v4/accounts/'+env.CLOUDFLARE_ACCOUNT_ID;
-  const get=async path=>{
-    const response=await fetch(base+path,{headers:{Authorization:'Bearer '+env.CLOUDFLARE_API_TOKEN},redirect:'error',signal:AbortSignal.timeout(15_000)});
-    assert.ok(response.ok,'Could not verify existing Cloudflare resources: HTTP '+response.status);
-    const value=await response.json();
-    assert.equal(value.success,true);
-    assert.ok(Array.isArray(value.result));
-    assert.ok(!value.result_info?.total_pages||value.result_info.total_pages===1,'Incomplete Cloudflare inventory');
-    return value.result;
-  };
-  const [scripts,domains]=await Promise.all([get('/workers/scripts'),get('/workers/domains')]);
-  const names=new Set(['roteiva-mcp-issuer-prod','roteiva-mcp-prod']);
-  assert.ok(!scripts.some(s=>names.has(s.id)),'Staging refused because an MCP Worker already exists');
-  assert.ok(!domains.some(d=>names.has(d.service)||d.hostname==='mcp.roteiva.com'),'Staging refused because an MCP domain already exists');
-}
-
 async function main() {
   assertStageRequest(process.env);
   const target=stagedMcpWorkers({releasePath:process.cwd()});
@@ -63,15 +47,22 @@ async function main() {
     throw new Error('The protected production credentials were not available or did not match. Nothing was deployed.');
   }
   const cliEnv=Object.fromEntries(Object.entries(process.env).filter(([name])=>!name.startsWith('ROTEIVA_MCP_')));
-  await assertNotLive(process.env);
+  const proof=createStageProof({env:process.env});
+  // Prove every previously present target before sending credentials to any.
+  for(const [i,worker] of target.entries()){
+    if(await proof.exists(worker.config.name))await proof.verify(worker,Object.keys(secrets[i]));
+  }
   const wrangler=resolve('api/node_modules/wrangler/bin/wrangler.js');
   for(const [i,worker] of target.entries()){
-    const child=spawnSync(process.execPath,[wrangler,'deploy',worker.entry,'--config',worker.configPath,'--no-bundle'],{stdio:'inherit',env:cliEnv});
-    assert.equal(child.status,0,'Staging did not complete; verify the existing disabled Workers before retrying');
-    const secret=spawnSync(process.execPath,[wrangler,'secret','bulk','--config',worker.configPath],{
-      input:JSON.stringify(secrets[i]),stdio:['pipe','ignore','ignore'],env:cliEnv
+    await stageWorker({worker,proof,secretNames:Object.keys(secrets[i]),
+      deploy:()=>spawnSync(process.execPath,[wrangler,'deploy',worker.entry,'--config',worker.configPath,'--no-bundle'],{
+        stdio:['ignore','pipe','pipe'],env:cliEnv,timeout:60_000
+      }),
+      provision:()=>spawnSync(process.execPath,[wrangler,'secret','bulk','--config',worker.configPath],{
+        input:JSON.stringify(secrets[i]),stdio:['pipe','ignore','ignore'],env:cliEnv,timeout:60_000
+      })
     });
-    assert.equal(secret.status,0,'Could not provision the disabled Worker; review protected deployment state before retrying.');
+    console.log('Verified disabled Worker and protected binding names: '+worker.config.name);
   }
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(e=>{console.error(e.message);process.exitCode=1;});
