@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 // Independently reviewed deploy executables, lockfiles and provider configs.
 const approved = {
   dev: [
+    // Web #347: canonical legal Hosting aliases and observed post-deploy verification only; confirm the exact stamped artifact.
+    '32b6238589ba0c5e1d5cbfcc5190d28dac4ff043352d57bacfbca16408822125',
     // Web #340: exact reviewed migration-policy update, run 48833441635, DEV artifact 16550541676.
     '99a994ec6112da2b24e5fd82a65fa787c1077085f02f58b5b9000b06a70e40c2',
     // Web #338: exact staged source controls from immutable release 48818677202, DEV artifact 16541165749.
@@ -66,6 +68,8 @@ const approved = {
     '1974ca0c3337527c7bc78f46f9d2a31965cda55390b000b032387edb903baf33',
   ],
   prod: [
+    // Web #347: canonical legal Hosting aliases and verification; existing MCP remains active. Confirm the exact stamped artifact.
+    '276b6cd3aa13793bfd142c62eb98d57ea2f8bab8a25e038a7d84d4282f2bc5df',
     // Web #343: exact active PROD artifact 16555608606; consent route restores strict-origin only.
     'fd95cdee7307cb5bd91c7b09a47b069ad2914131f67aea90e36b0f5409d4db9d',
     // Web #341: exact production activation artifact 16552541092 from owner master run 48838134187.
