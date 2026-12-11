@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 // Independently reviewed deploy executables, lockfiles and provider configs.
 const approved = {
   dev: [
+    // Web #340: exact reviewed migration-policy update, run 48833441635, DEV artifact 16550541676.
+    '99a994ec6112da2b24e5fd82a65fa787c1077085f02f58b5b9000b06a70e40c2',
     // Web #338: exact staged source controls from immutable release 48818677202, DEV artifact 16541165749.
     '7a64f979ca58b72a9fc5afbe660201bd490d305c2c1d5f2a68abd2f34d7e880d',
     // DEV-only Web #334 candidate with DEV Connect flags; independently review artifact 16356484228 before merging.
@@ -64,6 +66,8 @@ const approved = {
     '1974ca0c3337527c7bc78f46f9d2a31965cda55390b000b032387edb903baf33',
   ],
   prod: [
+    // Web #340: exact reviewed migration-policy update, MCP stays disabled; run 48833441635, PROD artifact 16550252031.
+    '117ad053f73067a868db9b6b298dd61d68cad434d9ed4f7c47c04d0a2b247c6f',
     // Web #338: exact disabled MCP controls from immutable release 48818677202, PROD artifact 16539188631.
     '2240c2b6d809499364bc7f74822f866491c90f1117dca2586bbde2a7a85ff838',
     // Team schema review: exact controls; confirm against immutable source artifact before merge.
