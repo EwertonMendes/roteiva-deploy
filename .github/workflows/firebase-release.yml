@@ -57,6 +57,14 @@ on:
       domain_cutover:
         type: boolean
         default: false
+      mcp_activate:
+        description: Publish the separately reviewed active MCP artifact (PROD only)
+        type: boolean
+        default: false
+      mcp_stage:
+        description: Stage disabled Roteiva MCP Workers (PROD approval required)
+        type: boolean
+        default: false
       billing_schema:
         type: boolean
         default: false
@@ -170,6 +178,8 @@ jobs:
           WORKER_ONLY: ${{ inputs.worker_only }}
           FIRESTORE_ONLY: ${{ inputs.firestore_only }}
           CONFIRMATION: ${{ inputs.confirmation }}
+          MCP_STAGE: ${{ inputs.mcp_stage }}
+          MCP_ACTIVATE: ${{ inputs.mcp_activate }}
           FRONTEND_ONLY: ${{ inputs.frontend_only }}
           DOMAIN_CUTOVER: ${{ inputs.domain_cutover }}
           BILLING_SCHEMA: ${{ inputs.billing_schema }}
@@ -181,6 +191,21 @@ jobs:
             if [ "$flag" = true ]; then partial=$((partial+1)); fi
           done
           test "$partial" -le 1
+          if [ "$MCP_ACTIVATE" = true ]; then
+            test "$MCP_STAGE" != true
+            test "$TARGET" = production
+            test "$OPERATION" = release
+            test "$partial" -eq 0
+            test "$DOMAIN_CUTOVER" != true
+            test "$BILLING_SCHEMA" != true
+          fi
+          if [ "$MCP_STAGE" = true ]; then
+            test "$TARGET" = production
+            test "$OPERATION" = release
+            test "$partial" -eq 0
+            test "$DOMAIN_CUTOVER" != true
+            test "$BILLING_SCHEMA" != true
+          fi
           if [ "$OPERATION" = fast-dev ]; then
             test "$TARGET" = development
             test "$CONFIRMATION" = 'PUBLICAR_TESTE_RAPIDO_DEV'
@@ -289,6 +314,7 @@ jobs:
       PR_NUMBER: ${{ inputs.pr_number }}
       FAST_DEV: ${{ inputs.operation == 'fast-dev' }}
       RELEASE_TARGET: ${{ inputs.target == 'production' && 'prod' || 'dev' }}
+      MCP_ACTIVATE: ${{ inputs.mcp_activate }}
       DOMAIN_CUTOVER: ${{ inputs.domain_cutover }}
       OPERATION: ${{ inputs.operation }}
       WRANGLER_SEND_METRICS: 'false'
@@ -344,6 +370,14 @@ jobs:
           else
             node scripts/guard-migrations.mjs "$RELEASE_TARGET"
           fi
+      - name: Verify staged MCP and activation credentials before migrations
+        if: inputs.mcp_activate && inputs.target == 'production' && inputs.operation == 'release'
+        working-directory: ${{ steps.bundle.outputs.release_path }}
+        env:
+          ROTEIVA_MCP_IDENTITY_READER_JSON: ${{ secrets.ROTEIVA_MCP_IDENTITY_READER_JSON }}
+          ROTEIVA_MCP_FIREBASE_API_KEY: ${{ secrets.ROTEIVA_MCP_FIREBASE_API_KEY }}
+          ROTEIVA_MCP_OAUTH_CLIENT_SECRET: ${{ secrets.ROTEIVA_MCP_OAUTH_CLIENT_SECRET }}
+        run: node "$GITHUB_WORKSPACE/scripts/publish-active-mcp.mjs" preflight
       - name: Apply reviewed D1 migrations and seal database identity
         if: ${{ !inputs.domain_cutover && inputs.operation != 'observability' && inputs.operation != 'qa-infra' && inputs.operation != 'fast-dev' }}
         working-directory: ${{ steps.bundle.outputs.release_path }}/api
@@ -351,8 +385,15 @@ jobs:
           set -euo pipefail
           npm run "migrate:$RELEASE_TARGET"
           node scripts/guard-environment.mjs "$RELEASE_TARGET" --seal
+      - name: Deploy API from the reviewed active artifact with its dedicated credentials
+        if: inputs.mcp_activate && inputs.target == 'production' && inputs.operation == 'release'
+        working-directory: ${{ steps.bundle.outputs.release_path }}
+        env:
+          ROTEIVA_MCP_IDENTITY_READER_JSON: ${{ secrets.ROTEIVA_MCP_IDENTITY_READER_JSON }}
+          ROTEIVA_MCP_FIREBASE_API_KEY: ${{ secrets.ROTEIVA_MCP_FIREBASE_API_KEY }}
+        run: node "$GITHUB_WORKSPACE/scripts/publish-active-mcp.mjs" api
       - name: Deploy prebuilt Worker without re-uploading runtime secrets
-        if: inputs.operation != 'observability' && inputs.operation != 'qa-infra'
+        if: inputs.operation != 'observability' && inputs.operation != 'qa-infra' && !inputs.mcp_activate
         working-directory: ${{ steps.bundle.outputs.release_path }}/api
         run: |
           set -euo pipefail
@@ -368,6 +409,109 @@ jobs:
         run: |
           node scripts/guard-secrets.mjs "$RELEASE_TARGET"
           node ../scripts/smoke-environment.mjs "$RELEASE_TARGET"
+
+  activate-mcp:
+    name: Activate Roteiva MCP and verify HTTPS (protected PROD)
+    needs: [preflight, worker, firebase]
+    if: >-
+      inputs.mcp_activate && inputs.target == 'production' && inputs.operation == 'release' &&
+      needs.preflight.outputs.ready == 'true' && needs.worker.result == 'success' && needs.firebase.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: cloudflare-production
+    permissions:
+      contents: read
+    env:
+      SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+      API_BASE_URL: ${{ vars.API_BASE_URL }}
+      RELEASE_SHA: ${{ needs.preflight.outputs.sha }}
+      PACKAGE_RUN_ID: ${{ needs.preflight.outputs.package_run }}
+      RELEASE_TARGET: prod
+      MCP_ACTIVATE: 'true'
+      PRODUCTION_BILLING_ENABLED: ${{ vars.PRODUCTION_BILLING_ENABLED }}
+      PRODUCTION_BILLING_CHECKOUT_ENABLED: ${{ vars.PRODUCTION_BILLING_CHECKOUT_ENABLED }}
+      PRODUCTION_BILLING_PIX_ENABLED: ${{ vars.PRODUCTION_BILLING_PIX_ENABLED }}
+      PRODUCTION_BILLING_PUBLIC_ROLLOUT_ENABLED: ${{ vars.PRODUCTION_BILLING_PUBLIC_ROLLOUT_ENABLED }}
+      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER_WRITE_LOGS: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Download the independently reviewed active artifact
+        id: bundle
+        run: node scripts/download-verified-release.mjs
+      - name: Recheck environment and install locked tooling
+        working-directory: ${{ steps.bundle.outputs.release_path }}/api
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/guard-environment.mjs prod
+          node scripts/guard-token-scope.mjs prod
+      - name: Activate private issuer, then MCP and its public hostname
+        working-directory: ${{ steps.bundle.outputs.release_path }}
+        env:
+          ROTEIVA_MCP_OAUTH_CLIENT_SECRET: ${{ secrets.ROTEIVA_MCP_OAUTH_CLIENT_SECRET }}
+        run: node "$GITHUB_WORKSPACE/scripts/publish-active-mcp.mjs" endpoints
+
+  stage-mcp:
+    name: Stage disabled Roteiva MCP Workers (protected PROD)
+    needs: [preflight, worker, firebase]
+    if: >-
+      inputs.mcp_stage && inputs.target == 'production' && inputs.operation == 'release' &&
+      needs.preflight.outputs.ready == 'true' && needs.worker.result == 'success' && needs.firebase.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: cloudflare-production
+    permissions:
+      contents: read
+    env:
+      SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+      API_BASE_URL: ${{ vars.API_BASE_URL }}
+      RELEASE_SHA: ${{ needs.preflight.outputs.sha }}
+      PACKAGE_RUN_ID: ${{ needs.preflight.outputs.package_run }}
+      RELEASE_TARGET: prod
+      PRODUCTION_BILLING_ENABLED: ${{ vars.PRODUCTION_BILLING_ENABLED }}
+      PRODUCTION_BILLING_CHECKOUT_ENABLED: ${{ vars.PRODUCTION_BILLING_CHECKOUT_ENABLED }}
+      PRODUCTION_BILLING_PIX_ENABLED: ${{ vars.PRODUCTION_BILLING_PIX_ENABLED }}
+      PRODUCTION_BILLING_PUBLIC_ROLLOUT_ENABLED: ${{ vars.PRODUCTION_BILLING_PUBLIC_ROLLOUT_ENABLED }}
+      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER_WRITE_LOGS: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Download the independently reviewed release artifact
+        id: bundle
+        run: node scripts/download-verified-release.mjs
+      - name: Recheck the destination and install the locked deploy tool
+        working-directory: ${{ steps.bundle.outputs.release_path }}/api
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/guard-environment.mjs prod
+          node scripts/guard-token-scope.mjs prod
+      - name: Deploy the private issuer and disabled MCP server
+        working-directory: ${{ steps.bundle.outputs.release_path }}
+        env:
+          MCP_STAGE_APPROVED: 'true'
+          ROTEIVA_MCP_ACTOR_SIGNER_JSON: ${{ secrets.ROTEIVA_MCP_ACTOR_SIGNER_JSON }}
+          ROTEIVA_MCP_FIREBASE_PROJECTOR_JSON: ${{ secrets.ROTEIVA_MCP_FIREBASE_PROJECTOR_JSON }}
+          ROTEIVA_MCP_FIREBASE_API_KEY: ${{ secrets.ROTEIVA_MCP_FIREBASE_API_KEY }}
+          ROTEIVA_MCP_ENCRYPTION_KEY: ${{ secrets.ROTEIVA_MCP_ENCRYPTION_KEY }}
+        run: node "$GITHUB_WORKSPACE/scripts/publish-staged-mcp.mjs"
 
   firebase:
     name: Publish Firebase Hosting and Firestore (protected OIDC)
@@ -388,6 +532,7 @@ jobs:
       PR_NUMBER: ${{ inputs.pr_number }}
       FAST_DEV: ${{ inputs.operation == 'fast-dev' }}
       RELEASE_TARGET: ${{ inputs.target == 'production' && 'prod' || 'dev' }}
+      MCP_ACTIVATE: ${{ inputs.mcp_activate }}
       DOMAIN_CUTOVER: ${{ inputs.domain_cutover }}
       PRODUCTION_BILLING_ENABLED: ${{ vars.PRODUCTION_BILLING_ENABLED }}
       PRODUCTION_BILLING_CHECKOUT_ENABLED: ${{ vars.PRODUCTION_BILLING_CHECKOUT_ENABLED }}

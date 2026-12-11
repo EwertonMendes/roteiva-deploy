@@ -8,6 +8,7 @@ import {verifyRelease} from './verify-release-package.mjs';
 import {verifyFastDevPackage,verifyFastSchemaContents} from './verify-fast-dev-package.mjs';
 import {verifyReleaseControls} from './verify-release-controls.mjs';
 import {downloadImmutableArtifact} from './download-immutable-artifact.mjs';
+import {readMcpConfigs,verifyMcpActivationIntent} from './verify-mcp-activation.mjs';
 
 const SOURCE='EwertonMendes/roteiva-web';
 const sha=process.env.RELEASE_SHA,target=process.env.RELEASE_TARGET;
@@ -83,6 +84,10 @@ verifyReleaseControls(observed,target);
 if(fastDev)verifyFastSchemaContents({paths:observed.map(f=>f.path),read:path=>readFileSync(join(extract,path)),expected:verified.schemaFiles});
 const identity=readPackageDocument(join(extract,'dist/roteiva-build.json'));
 assert.ok(identity?.sha===sha&&identity.projectId==='roteiva-web-'+target&&identity.environment===target,'Build identity mismatch');
+if(process.env.MCP_ACTIVATE==='true'||target==='prod'){
+ const activate=process.env.MCP_ACTIVATE==='true';
+ verifyMcpActivationIntent({target,activate,identity,...readMcpConfigs(extract,{optional:!activate})});
+}
 if(target==='prod'){
  const flags=['PRODUCTION_BILLING_ENABLED','PRODUCTION_BILLING_CHECKOUT_ENABLED',
   'PRODUCTION_BILLING_PIX_ENABLED','PRODUCTION_BILLING_PUBLIC_ROLLOUT_ENABLED'];
