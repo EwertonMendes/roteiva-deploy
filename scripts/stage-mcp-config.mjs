@@ -20,6 +20,6 @@ export function stagedMcpWorkers({releasePath,readFile=path=>readFileSync(path,'
     assert.equal(config.vars?.ENVIRONMENT,'prod');
     assert.equal(config.vars?.ROTEIVA_MCP_ENABLED,'false');
     for(const key of ['routes','route','triggers','env','assets']) assert.ok(!(key in config),'Unexpected staged MCP exposure');
-    return {configPath,entry:join(directory,main)};
+    return {configPath,entry:join(directory,main),config};
   });
 }
