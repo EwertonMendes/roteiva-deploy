@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -22,7 +22,7 @@ export function getFirebaseLane(target) {
   return lanes[target];
 }
 
-function inventory(root,target) {
+function inventory(root,target,startParts=[]) {
   const result = [], seen = new Set();
   let total = 0, count = 0;
   function walk(parts = []) {
@@ -51,7 +51,8 @@ function inventory(root,target) {
       }
     }
   }
-  walk();
+  if(startParts.length) assert.ok(lstatSync(join(root,...startParts)).isDirectory(),'Non-physical Hosting payload directory');
+  walk(startParts);
   return result.sort((a,b)=>a.path.localeCompare(b.path));
 }
 
@@ -113,6 +114,7 @@ export function guardFirebaseStage({stage,target,sourceSha,expectedCore}) {
   const firebaseBytes = files.filter(f=>f.path.startsWith('dist/')||controls.includes(f.path));
   return {target,sourceSha,core,project:lane.project,
     firebaseDigest:sha(JSON.stringify(firebaseBytes)),
+    hostingDigest:sha(JSON.stringify(files.filter(f=>f.path.startsWith('dist/')))),
     rulesDigest:hashByPath.get('firestore.rules'),
     buildMarkerDigest:hashByPath.get('dist/roteiva-build.json'),
     storybook:target==='dev'?storybook:null};
@@ -131,6 +133,74 @@ export function selectHostingTargets(receipt) {
   const primary = [['/roteiva-build.json',receipt.buildMarkerDigest]];
   if (receipt.storybook) primary.push(...entries.map(path=>['/storybook/'+path,receipt.storybook[path]]));
   return primary;
+}
+
+function checkedHostingScratch(scratch, runnerTemp, original) {
+  const base=realpathSync(runnerTemp);
+  const local=resolve(scratch);
+  const prefix=base+'/web-firebase-hosting-';
+  assert.ok(local.startsWith(prefix) && /^[A-Za-z0-9]+$/.test(local.slice(prefix.length)) &&
+    local!==realpathSync(original) && lstatSync(local).isDirectory() && realpathSync(local)===local,
+    'Expected private controller-owned Hosting scratch');
+  return local;
+}
+
+export function verifyFirebaseHostingCopy({original,scratch,runnerTemp,receipt}) {
+  const local=checkedHostingScratch(scratch,runnerTemp,original);
+  const payload=inventory(local,receipt.target,['dist']);
+  assert.equal(sha(JSON.stringify(payload)),receipt.hostingDigest,'Hosting scratch payload differs from sealed app');
+  return local;
+}
+
+export function prepareFirebaseHostingCopy({original,scratch,runnerTemp,receipt}) {
+  const local=checkedHostingScratch(scratch,runnerTemp,original);
+  assert.equal(readdirSync(local).length,0,'Hosting scratch was not empty');
+  cpSync(join(original,'dist'),join(local,'dist'),{recursive:true,force:false,errorOnExist:true,dereference:false});
+  verifyFirebaseHostingCopy({original,scratch:local,runnerTemp,receipt});
+  writeFileSync(join(local,'firebase.controller.json'),JSON.stringify(safeFirebaseConfig(original,receipt.target,'hosting')),
+    {flag:'wx',mode:0o600});
+}
+
+export async function readFirebaseHostingRelease({target,accessToken,request=fetch}) {
+  const lane=getFirebaseLane(target);
+  assert.ok(typeof accessToken==='string' && accessToken.length>20 && !/\s/.test(accessToken),'Missing Hosting readback credential');
+  const site='sites/'+lane.project;
+  const project='projects/'+lane.project+'/';
+  const url=new URL('/v1beta1/'+site+'/channels/live','https://firebasehosting.googleapis.com');
+  const result=await request(url,{method:'GET',redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+accessToken,
+    Accept:'application/json'},signal:AbortSignal.timeout(15_000)});
+  assert.ok(result.ok,'Firebase live Hosting release read failed (HTTP '+result.status+')');
+  const channel=await result.json();
+  const nativeName=value=>typeof value==='string' && value.startsWith(project) ? value.slice(project.length) : value;
+  const allowedHosts=target==='dev'?[lane.hosting]:[lane.hosting,'https://roteiva-web-prod.web.app'];
+  assert.equal(nativeName(channel.name),site+'/channels/live','Unexpected canonical Hosting channel');
+  assert.ok(allowedHosts.includes(channel.url),'Unexpected canonical Hosting project URL');
+  const release=nativeName(channel.release?.name)??'';
+  const version=nativeName(channel.release?.version?.name)??'';
+  const fullReleasePrefix=site+'/channels/live/releases/';
+  const versionPrefix=site+'/versions/';
+  const altReleasePrefix=site+'/releases/';
+  const releaseId=release.startsWith(fullReleasePrefix)?release.slice(fullReleasePrefix.length):
+    release.startsWith(altReleasePrefix)?release.slice(altReleasePrefix.length):'';
+  const versionId=version.startsWith(versionPrefix)?version.slice(versionPrefix.length):'';
+  assert.match(releaseId,/^[0-9]{5,40}$/,'Unexpected immutable Hosting release name');
+  assert.match(versionId,/^[a-f0-9]{8,64}$/,'Unexpected immutable Hosting version name');
+  return {target,releaseId,versionId,type:channel.release?.type,message:channel.release?.message};
+}
+
+export async function readFirebaseHostingBuildMarker(target, request=fetch) {
+  const lane=getFirebaseLane(target);
+  const url=new URL('/roteiva-build.json',lane.hosting);
+  url.searchParams.set('probe',String(Date.now()));
+  const response=await request(url,{method:'GET',redirect:'error',cache:'no-store',
+    headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(10_000)});
+  assert.equal(response.url,url.href,'Unexpected live Hosting marker response URL');
+  assert.equal(response.status,200,'Cannot read the current live Hosting marker');
+  const marker=await response.json();
+  assert.ok(marker && /^[a-f0-9]{40}$/.test(marker.sha??'') && marker.projectId===lane.project &&
+    marker.environment===target && marker.apiOrigin===lane.api &&
+    marker.mode===(target==='dev'?'firebase':'production'),'Current live Hosting marker identity mismatch');
+  return marker.sha;
 }
 
 export async function verifyFirebaseHosting(receipt, request = fetch) {
@@ -161,6 +231,33 @@ async function main(){
   const expected = JSON.parse(readFileSync(receiptFile,'utf8'));
   assert.deepEqual(actual,expected,'Firebase-stage bytes changed after verification');
   if(mode==='recheck') return;
+  const copy={original:stage,scratch:configFile,runnerTemp:process.env.RUNNER_TEMP,receipt:expected};
+  if(mode==='prepare-hosting-copy') return prepareFirebaseHostingCopy(copy);
+  if(mode==='verify-hosting-copy') return verifyFirebaseHostingCopy(copy);
+  if(mode==='hosting-baseline'){
+    const params={target:actual.target,accessToken:process.env.ACCESS_TOKEN};
+    const release=await readFirebaseHostingRelease(params);
+    const markerSha=await readFirebaseHostingBuildMarker(actual.target);
+    const again=await readFirebaseHostingRelease(params);
+    assert.ok(release.releaseId===again.releaseId && release.versionId===again.versionId,
+      'Hosting changed while capturing the rollback baseline');
+    return writeFileSync(configFile,JSON.stringify({...release,markerSha}),{flag:'wx',mode:0o600});
+  }
+  if(mode==='hosting-postflight'){
+    const params={target:actual.target,accessToken:process.env.ACCESS_TOKEN};
+    const liveBefore=await readFirebaseHostingRelease(params);
+    await verifyFirebaseHosting(expected);
+    const current=await readFirebaseHostingRelease(params);
+    const previous=JSON.parse(readFileSync(configFile,'utf8'));
+    assert.ok(previous.target===actual.target && sha1.test(previous.markerSha??'') &&
+      previous.releaseId!==current.releaseId && current.releaseId===liveBefore.releaseId &&
+      current.versionId===liveBefore.versionId && current.type==='DEPLOY' &&
+      current.message==='roteiva-web-'+actual.target+' '+actual.sourceSha+' '+actual.core+' '+actual.hostingDigest,
+    'Live Hosting release is not the new exact reviewed publication');
+    console.log('ROTEIVA_WEB_FIREBASE_'+actual.target.toUpperCase()+'_HOSTING_V1',
+      actual.sourceSha,current.releaseId,current.versionId,previous.releaseId,previous.versionId,actual.hostingDigest);
+    return;
+  }
   if(mode==='smoke') return verifyFirebaseHosting(expected);
   assert.ok(['rules','hosting'].includes(mode));
   assert.ok(configFile && resolve(configFile) === join(stage,'firebase.controller.json'));
