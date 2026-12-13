@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {releaseBindings, directBindings} from './prepare-backoffice-direct.mjs';
 import {execFileSync} from 'node:child_process';
 import {appendFileSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -151,20 +152,34 @@ async function smokeUnauthenticated() {
 }
 
 export async function verifyAcceptedDev(api, sha, centralVersion, artifactId, zipDigest) {
-  requireCheck(/^[a-f0-9]{40}$/.test(sha) && (!centralVersion||uuid.test(centralVersion)) && /^[1-9][0-9]*$/.test(artifactId??'') && /^sha256:[a-f0-9]{64}$/.test(zipDigest??''), 'Invalid DEV acceptance identity');
+  requireCheck(/^[1-9][0-9]*$/.test(artifactId??'') && /^sha256:[a-f0-9]{64}$/.test(zipDigest??''), 'Invalid artifact acceptance identity');
+  const {version} = await verifyDevRelease(api, sha, centralVersion,
+    () => ({BACKOFFICE_ARTIFACT_ID:artifactId, BACKOFFICE_ARTIFACT_DIGEST:zipDigest}));
+  return version;
+}
+
+export async function verifyDirectAcceptedDev(api, sha, centralVersion, runId) {
+  return verifyDevRelease(api, sha, centralVersion, bindings => directBindings({
+    transport: 'direct', runId, buildDigest: getBinding(bindings, 'BACKOFFICE_BUILD_DIGEST', 'plain_text').text,
+  }));
+}
+
+async function verifyDevRelease(api, sha, centralVersion, getReleaseBindings) {
+  requireCheck(/^[a-f0-9]{40}$/.test(sha) && (!centralVersion||uuid.test(centralVersion)), 'Invalid DEV acceptance identity');
   await verifyAccess(api);
   await verifyNoAlternateRoutes(api);
   const pinnedCentral=await verifyCentral(api, centralVersion);
   const published=await activeVersion(api,dev.worker);
   const config=deployConfig(sha);
-  checkVariables(published.resources.bindings,{...config.vars,BACKOFFICE_ARTIFACT_ID:artifactId,BACKOFFICE_ARTIFACT_DIGEST:zipDigest});
+  const release = getReleaseBindings(published.resources.bindings);
+  checkVariables(published.resources.bindings,{...config.vars,...release});
   const service=getBinding(published.resources.bindings,'ROTEIVA_ADMIN','service');
   requireCheck(service.service===dev.central&&service.entrypoint==='RoteivaAdmin','DEV RPC binding mismatch');
   const subdomain=await api(script(dev.worker)+'/subdomain');
   requireCheck(subdomain.enabled===true&&subdomain.previews_enabled===false,'DEV exposure mismatch');
   await smokeUnauthenticated();
   await verifyCentral(api,pinnedCentral);
-  return published.id;
+  return {version: published.id, buildDigest: release.BACKOFFICE_BUILD_DIGEST};
 }
 
 async function main() {
@@ -192,8 +207,7 @@ async function main() {
   await verifyNoAlternateRoutes(api);
   const pinnedCentral = await verifyCentral(api, centralVersion);
   const config = deployConfig(sha);
-  requireCheck(Number.isSafeInteger(receipt.artifactId)&&/^sha256:[a-f0-9]{64}$/.test(receipt.zipDigest),'Invalid artifact receipt');
-  Object.assign(config.vars,{BACKOFFICE_ARTIFACT_ID:String(receipt.artifactId),BACKOFFICE_ARTIFACT_DIGEST:receipt.zipDigest});
+  Object.assign(config.vars,releaseBindings(receipt));
   writeFileSync(join(dir, 'deploy.json'), JSON.stringify(config), {mode: 0o600, flag: 'wx'});
   const wrangler = fileURLToPath(new URL('../tooling/backoffice-deploy/node_modules/wrangler/bin/wrangler.js', import.meta.url));
   try {
