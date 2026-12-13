@@ -58,8 +58,8 @@ export async function verifiedDevAcceptance({api,logs,acceptRunId,sourceSha,cont
   const [sha,devCore,hostingRunId,workerVersion]=values;
   assert.ok(sha===sourceSha && SHA256.test(devCore) && ID.test(hostingRunId) && UUID.test(workerVersion),
     'DEV acceptance does not identify the requested exact source');
-  const publicReceipt=await checkedLogs({...base,runId:hostingRunId,workflowFile:'web-firebase-direct-dev.yml',
-    jobName:'Verify or publish only Firebase DEV',
+  const publicReceipt=await checkedLogs({...base,runId:hostingRunId,workflowFile:'firebase-release.yml',
+    jobName:'Publish exact Firebase DEV from isolated stage (trusted WIF)',
     gateStep:'Publish only the canonical DEV Hosting site, then verify app and Storybook bytes'});
   const fv=parse(publicReceipt,firebase);
   assert.ok(fv.length===3 && fv[0]===sourceSha && fv[1]===devCore && SHA256.test(fv[2]),
@@ -73,7 +73,7 @@ export async function verifiedProdWorker({api,logs,workerRunId,sourceSha,prodCor
   assert.match(controllerSha,SHA);
   const raw=await checkedLogs({api,logs,runId:workerRunId,controllerSha,
     workflowFile:'web-cloudflare-direct-prod.yml',jobName:'Publish sealed Cloudflare Web PROD',
-    gateStep:'Verify exact live Cloudflare PROD version and Worker health'});
+    gateStep:'Verify approved D1 ledger, exact live Cloudflare PROD version and Worker health'});
   const marker=parse(raw,cloudflare);
   assert.ok(marker.length===3 && marker[0]===sourceSha && marker[1]===prodCore && UUID.test(marker[2]),
     'Cloudflare PROD evidence is not for the independent target-specific digest');
@@ -100,8 +100,8 @@ async function main(){
   };
   const base={api,logs,controllerSha,sourceSha};
   await verifiedDevAcceptance({...base,acceptRunId});
-  if(process.argv[2]==='hosting') await verifiedProdWorker({...base,workerRunId,prodCore});
-  else assert.equal(process.argv[2],'infra','Specify exact production phase');
+  assert.ok(['infra','hosting'].includes(process.argv[2]),'Specify exact production phase');
+  await verifiedProdWorker({...base,workerRunId,prodCore});
   console.log('Accepted exact DEV release and the required production evidence for this phase.');
 }
 
