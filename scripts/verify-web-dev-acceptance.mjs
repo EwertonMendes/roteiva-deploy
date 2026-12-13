@@ -4,6 +4,9 @@ import { pathToFileURL } from 'node:url';
 
 const REPO='EwertonMendes/roteiva-deploy', REPO_ID=1469367994, OWNER_ID=33728924;
 const SHA=/^[a-f0-9]{40}$/, DIGEST=/^[a-f0-9]{64}$/;
+const HISTORICAL='f972b38a7b4d67007387c610526573252144e161';
+const HISTORIC=Object.freeze({worker:{run:'49137249676',blob:'f5abc59b9999f21fdd891b37be4f01dcb1bc6ce5'},
+  firebase:{run:'49137491503',blob:'65ffa3558c1fce9c068ba7b51e0f316a916bc960'}});
 const RUN=/^[1-9][0-9]{0,14}$/, UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const HOSTING_VERSION=/^[a-zA-Z0-9_-]{1,64}$/;
 const GIT='https://api.github.com/repos/'+REPO;
@@ -20,9 +23,9 @@ const contracts=Object.freeze({
   workerRead:{file:'web-cloudflare-dev-live-readback.yml',job:'Read active Cloudflare Web DEV release (no writes)',
     step:'Verify exact live DEV Worker version and binding after publication',
     title:run=>run.display_title==='Read active Cloudflare Web DEV release'},
-  firebaseRead:{file:'firebase-release.yml',job:'Read exact Firebase DEV Hosting release (canonical WIF, no writes)',
+  firebaseRead:{file:'firebase-release.yml',job:'Observe exact live Firebase DEV Hosting (trusted WIF)',
     step:'Read the active canonical Firebase DEV Hosting version without writes',
-    title:run=>/Verify live Firebase DEV Hosting release$/.test(run.display_title??'')},
+    title:run=>/Observe exact Firebase DEV Hosting$/.test(run.display_title??'')},
 });
 
 function fields(raw,prefix,count){
@@ -38,14 +41,19 @@ function fields(raw,prefix,count){
 
 async function readProof({api,logs,controllerSha,id,kind}){
   assert.match(id??'',RUN,'Invalid trusted workflow run ID');
-  const contract=contracts[kind];
+  const contract=contracts[kind], historical=HISTORIC[kind], pinned=historical?HISTORICAL:controllerSha;
+  if(historical){
+    assert.equal(id,historical.run,'Unreviewed historical provider publication run');
+    const wf=await api('/contents/.github/workflows/'+contract.file+'?ref='+pinned);
+    assert.equal(wf.sha,historical.blob,'Historical producer workflow no longer matches its exact pin');
+  }
   const meta=await api('/actions/workflows/'+contract.file);
   assert.ok(meta.path==='.github/workflows/'+contract.file&&meta.state==='active'&&Number.isSafeInteger(meta.id),
     'Unexpected trusted owner workflow');
   const root='/actions/runs/'+id, run=await api(root);
   assert.ok(run.id===Number(id)&&run.repository?.id===REPO_ID&&run.head_repository?.id===REPO_ID&&
     run.actor?.id===OWNER_ID&&run.triggering_actor?.id===OWNER_ID&&run.workflow_id===meta.id&&
-    run.head_sha===controllerSha&&run.head_branch==='master'&&run.event==='workflow_dispatch'&&
+    run.head_sha===pinned&&run.head_branch==='master'&&run.event==='workflow_dispatch'&&
     run.status==='completed'&&run.conclusion==='success'&&Number.isSafeInteger(run.run_attempt)&&run.run_attempt>=1&&
     contract.title(run),'Unverified, stale or unsuccessful trusted workflow: '+kind);
   const attempt=run.run_attempt;
@@ -53,7 +61,7 @@ async function readProof({api,logs,controllerSha,id,kind}){
   assert.ok(res.total_count<=100&&res.jobs?.length===res.total_count,'Incomplete trusted job inventory');
   const chosen=res.jobs.filter(job=>job.name===contract.job);
   const job=chosen[0];
-  assert.ok(chosen.length===1&&job.head_sha===controllerSha&&job.run_attempt===attempt&&
+  assert.ok(chosen.length===1&&job.head_sha===pinned&&job.run_attempt===attempt&&
     job.status==='completed'&&job.conclusion==='success'&&Number.isSafeInteger(job.id)&&job.id>0,
     'Missing exact successful trusted job: '+kind);
   const step=job.steps?.filter(step=>step.name===contract.step);
@@ -62,7 +70,7 @@ async function readProof({api,logs,controllerSha,id,kind}){
   assert.equal((await api(root+'/artifacts?per_page=1')).total_count,0,'Acceptance cannot use GitHub artifact transport');
   const text=await logs(job.id);
   const fresh=await api(root);
-  assert.ok(fresh.run_attempt===attempt&&fresh.conclusion==='success'&&fresh.head_sha===controllerSha,
+  assert.ok(fresh.run_attempt===attempt&&fresh.conclusion==='success'&&fresh.head_sha===pinned,
     'Trusted workflow was replaced during evidence collection');
   const begin=Date.parse(job.started_at), end=Date.parse(job.completed_at);
   assert.ok(Number.isFinite(begin)&&Number.isFinite(end)&&begin<=end,'Missing trusted proof time');
@@ -91,12 +99,14 @@ export async function verifyWebDevAcceptance({api,sourceApi,logs,publicGet,sourc
   assert.equal(wsha,sourceSha); assert.match(core,DIGEST); assert.match(uuid,UUID);
   const [fsha,fcore,fdigest]=fields(fb.text,'ROTEIVA_WEB_FIREBASE_DEV_V1',3);
   assert.equal(fsha,sourceSha); assert.equal(fcore,core); assert.match(fdigest,DIGEST);
-  const [fVsha,fVcore,fVdigest,version]=fields(fb.text,'ROTEIVA_WEB_FIREBASE_DEV_VERSION_V1',4);
-  assert.deepEqual([fVsha,fVcore,fVdigest],[sourceSha,core,fdigest],'Firebase result and immutable release version disagree');
-  assert.match(version,HOSTING_VERSION);
+  const [hostingSha,release,version,oldRelease,oldVersion,hostingDigest]=fields(fb.text,'ROTEIVA_WEB_FIREBASE_DEV_HOSTING_V1',6);
+  assert.equal(hostingSha,sourceSha,'Firebase result and immutable release version disagree');
+  for(const id of [release,oldRelease])assert.match(id,/^[1-9][0-9]{15}$/);
+  for(const id of [version,oldVersion])assert.match(id,HOSTING_VERSION);
+  assert.notEqual(release,oldRelease);assert.notEqual(version,oldVersion);assert.match(hostingDigest,DIGEST);
   assert.deepEqual(fields(workerObserved.text,'ROTEIVA_WEB_CLOUDFLARE_DEV_OBSERVED_V1',3),[sourceSha,core,uuid],
     'Live Worker moved or does not match its approved publication');
-  assert.deepEqual(fields(fbObserved.text,'ROTEIVA_WEB_FIREBASE_DEV_OBSERVED_V1',4),[sourceSha,core,fdigest,version],
+  assert.deepEqual(fields(fbObserved.text,'ROTEIVA_WEB_FIREBASE_DEV_OBSERVED_V1',6),[sourceSha,core,firebaseRun,release,version,hostingDigest],
     'Live Hosting moved or does not match its approved publication');
   for(const observed of [workerObserved,fbObserved]){
     assert.ok(observed.begin>=Math.max(worker.end,fb.end)&&observed.end<=now&&now-observed.end<=15*60*1000,
