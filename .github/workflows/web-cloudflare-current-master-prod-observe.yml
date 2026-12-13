@@ -1,0 +1,77 @@
+name: Observe recurring Roteiva Web Cloudflare PROD (read only)
+on:
+  workflow_dispatch:
+    inputs:
+      controller_sha:
+        type: string
+        required: true
+      source_sha:
+        type: string
+        required: true
+      source_ci_run_id:
+        type: string
+        required: true
+      admission_run_id:
+        type: string
+        required: true
+      repro_run_id:
+        type: string
+        required: true
+      dev_accept_run_id:
+        type: string
+        required: true
+      writer_run_id:
+        type: string
+        required: true
+      previous_prod_worker:
+        type: string
+        required: true
+      confirmation:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: firebase-release-identity-production
+  queue: max
+jobs:
+  observe:
+    name: Observe exact recurring Cloudflare Web PROD without writes
+    if: >-
+      vars.ROTEIVA_WEB_RECURRING_CLOUDFLARE_PROD_OBSERVE_ENABLED == 'true' &&
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      github.repository_id == '1469367994' && github.repository == 'EwertonMendes/roteiva-deploy' &&
+      github.ref == 'refs/heads/master' && github.actor_id == '33728924' &&
+      github.triggering_actor == 'EwertonMendes' && github.sha == inputs.controller_sha &&
+      inputs.confirmation == 'OBSERVAR ROTEIVA WEB PROD SEM ALTERACOES'
+    runs-on: ubuntu-latest
+    environment: cloudflare-production
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Record live app Worker, rollback and exact D1 ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          EXPECTED_CONTROLLER_SHA: ${{ inputs.controller_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_CI_RUN_ID: ${{ inputs.source_ci_run_id }}
+          SOURCE_CI_ATTEMPT: '1'
+          ADMISSION_RUN_ID: ${{ inputs.admission_run_id }}
+          REPRO_RUN_ID: ${{ inputs.repro_run_id }}
+          DEV_ACCEPT_RUN_ID: ${{ inputs.dev_accept_run_id }}
+          WRITER_RUN_ID: ${{ inputs.writer_run_id }}
+          PREVIOUS_PROD_WORKER: ${{ inputs.previous_prod_worker }}
+          RELEASE_TARGET: prod
+          CONFIRMATION: ${{ inputs.confirmation }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+        run: node scripts/observe-web-cloudflare-recurring-prod.mjs
