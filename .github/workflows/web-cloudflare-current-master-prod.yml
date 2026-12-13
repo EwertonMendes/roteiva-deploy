@@ -1,0 +1,145 @@
+name: Roteiva Web recurring Cloudflare PROD preserving active MCP
+on:
+  workflow_dispatch:
+    inputs:
+      controller_sha:
+        type: string
+        required: true
+      source_sha:
+        type: string
+        required: true
+      source_ci_run_id:
+        type: string
+        required: true
+      admission_run_id:
+        type: string
+        required: true
+      repro_run_id:
+        type: string
+        required: true
+      dev_accept_run_id:
+        type: string
+        required: true
+      previous_prod_worker:
+        type: string
+        required: true
+      confirmation:
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - 'scripts/*cloudflare-recurring-prod*.mjs'
+      - 'scripts/verify-web-cloudflare-recurring-prod-authority.mjs'
+      - '.github/workflows/web-cloudflare-current-master-prod.yml'
+permissions: {}
+concurrency:
+  group: firebase-release-identity-production
+  queue: max
+env:
+  EXPECTED_CONTROLLER_SHA: ${{ inputs.controller_sha }}
+  SOURCE_SHA: ${{ inputs.source_sha }}
+  SOURCE_CI_RUN_ID: ${{ inputs.source_ci_run_id }}
+  SOURCE_CI_ATTEMPT: '1'
+  ADMISSION_RUN_ID: ${{ inputs.admission_run_id }}
+  REPRO_RUN_ID: ${{ inputs.repro_run_id }}
+  DEV_ACCEPT_RUN_ID: ${{ inputs.dev_accept_run_id }}
+  PREVIOUS_PROD_WORKER: ${{ inputs.previous_prod_worker }}
+  RELEASE_TARGET: prod
+  CONFIRMATION: ${{ inputs.confirmation }}
+jobs:
+  policy:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - run: |
+          node --check scripts/prepare-web-cloudflare-recurring-prod.mjs
+          node --check scripts/publish-web-cloudflare-recurring-prod.mjs
+          node --test scripts/web-cloudflare-recurring-prod.test.mjs
+  authorize:
+    name: Verify current Web DEV and PROD proof without cloud access
+    if: >-
+      vars.ROTEIVA_WEB_RECURRING_CLOUDFLARE_PROD_ENABLED == 'true' &&
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      github.repository_id == '1469367994' && github.repository == 'EwertonMendes/roteiva-deploy' &&
+      github.ref == 'refs/heads/master' && github.actor_id == '33728924' &&
+      github.triggering_actor == 'EwertonMendes' && github.sha == inputs.controller_sha &&
+      inputs.confirmation == 'PUBLICAR ROTEIVA WEB PROD PRESERVANDO MCP'
+    runs-on: ubuntu-latest
+    environment: source-read
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Authorize only canonical current-stage proofs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+        run: |
+          node --input-type=module -e "import {verifyRecurringCfProdAuthority} from './scripts/verify-web-cloudflare-recurring-prod-authority.mjs'; await verifyRecurringCfProdAuthority().catch(()=>{console.error('Exact DEV and PROD receipts required.');process.exitCode=1;});"
+  publish:
+    name: Publish exact sealed Cloudflare Web PROD
+    needs: authorize
+    if: needs.authorize.result == 'success' && vars.ROTEIVA_WEB_RECURRING_CLOUDFLARE_PROD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: cloudflare-production
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Install exact reviewed tooling and runner policy with no provider credentials
+        run: |
+          test "$(git hash-object scripts/prepare-web-prod-direct.mjs)" = '6601960a4bf983ffba69dff5765d23068c5302af'
+          test "$(git hash-object tooling/backoffice-deploy/package-lock.json)" = '955278f54da109f5493249110961436c615bf631'
+          npm ci --prefix tooling/backoffice-deploy --ignore-scripts --no-audit --no-fund
+      - name: Rebuild exact active-MCP bytes without provider credentials
+        id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          ROTEIVA_WEB_PUBLIC_BUILD_CONFIG: ${{ secrets.ROTEIVA_WEB_PUBLIC_BUILD_CONFIG_PROD_DIRECT }}
+        run: node scripts/prepare-web-cloudflare-recurring-prod.mjs
+      - name: Verify exact ledger, promote one app version, and observe active MCP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          STAGE: ${{ steps.stage.outputs.stage_path }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+        run: node scripts/publish-web-cloudflare-recurring-prod.mjs
+      - name: Remove isolated build stage
+        if: always()
+        env:
+          STAGE: ${{ steps.stage.outputs.stage_path }}
+        shell: bash
+        run: |
+          if [[ -z "$STAGE" ]]; then exit 0; fi
+          [[ "$STAGE" =~ ^"$RUNNER_TEMP"/web-recurring-prod-publish-[a-zA-Z0-9]+/source-a/release-output/package$ ]]
+          root="${STAGE%/source-a/release-output/package}"
+          [[ ! -L "$root" && "$(realpath "$root")" == "$root" ]]
+          rm -rf -- "$root"
