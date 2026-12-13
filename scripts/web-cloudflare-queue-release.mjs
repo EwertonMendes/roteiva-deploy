@@ -41,15 +41,15 @@ export function bindCloudflareQueueRelease({descriptor,cfgBytes,target,sourceSha
  const plan=planAdditiveQueues(input);
  const cron=hasCron?{before:orderedCronSet(descriptor.beforeCrons),after:orderedCronSet(targetCfg.triggers.crons)}:null;
  const changesCron=cron&&JSON.stringify(cron.before)!==JSON.stringify(cron.after);
- assert.ok(plan.createNames.length>0||changesCron,'Infrastructure release cannot silently become a no-op');
+ assert.ok(plan.createNames.length>0||plan.updates.length>0||changesCron,'Infrastructure release cannot silently become a no-op');
  if(target==='prod'){
   const dev=cfg.env?.dev?.queues;
-  if(plan.createNames.length)assert.ok(dev,'The same reviewed source must declare matching DEV queues');
+  if(plan.createNames.length||plan.updates.length)assert.ok(dev,'The same reviewed source must declare matching DEV queues');
   if(changesCron)assert.deepEqual(orderedCronSet(cfg.env.dev.triggers.crons),cron.after,'PROD crons differ from accepted DEV configuration');
   const equivalent=q=>q.replace(/-prod$/,'-dev');
   for(const p of plan.producers)assert.ok(dev.producers?.some(d=>d.binding===p.binding&&d.queue===equivalent(p.queue)),
    'PROD queue binding has no equivalent in the accepted DEV configuration');
-  for(const c of plan.consumers)assert.ok(dev.consumers?.some(d=>d.queue===equivalent(c.name)&&
+  for(const c of [...plan.consumers,...plan.updates.map(x=>x.after)])assert.ok(dev.consumers?.some(d=>d.queue===equivalent(c.name)&&
    d.dead_letter_queue===equivalent(c.deadLetter)&&d.max_batch_size===c.settings.batch_size&&
    d.max_batch_timeout*1000===c.settings.max_wait_time_ms&&(d.max_concurrency??null)===c.settings.max_concurrency&&
    d.max_retries===c.settings.max_retries&&(d.retry_delay??0)===c.settings.retry_delay),

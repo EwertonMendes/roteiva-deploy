@@ -19,15 +19,13 @@ and the environment's explicit enable flag. Do not log the full descriptor.
 
 The authenticated writer verifies the old app and D1 state, then creates only
 reviewed, absent queues and DLQs before version upload. It verifies the uploaded
-bindings, promotes the one exact Worker, attaches new consumers, and applies the
+bindings, promotes the one exact Worker, attaches new consumers or changes settings for pinned existing consumers, and applies the
 complete reviewed cron set. Every transition is read back. No queue is adopted,
 renamed, deleted or retried after an uncertain response. PROD requires current
 accepted DEV for the same source and equivalent desired settings; enable flags
 remain off until protected DEV evidence is reviewed. A failed infrastructure
 stage prevents the normal release receipt; inspect provider state before
-dispatching anything again. For an existing consumer-only update, use the
-separate snapshot reconciliation stage (existing protected DEV apply; PROD
-verification-only until that transition is separately enabled).
+dispatching anything again. The standalone readback workflow verifies existing state without publishing a Worker.
 
 ## Exact new routes
 

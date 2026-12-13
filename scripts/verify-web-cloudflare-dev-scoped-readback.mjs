@@ -20,8 +20,8 @@ export const SCOPED_CLOUDFLARE_AUTHORITIES=Object.freeze({
  ...HISTORICAL_AUTHORITIES,
  [PUBLISHER]:'6251995ee823aa7b8a9875ce591433ffb54382a7',
  'scripts/publish-web-cloudflare-dev-scoped.mjs':'a45adb4561bbd9d6e3f6e32425ab90169a6536fd',
- 'scripts/web-cloudflare-queue-release.mjs':'684d1b3a9199c7de3f3978319ca0919244d1a261',
- 'scripts/cloudflare-web-queue-lifecycle.mjs':'9257f6c937f8020048788152359828c42638b902',
+ 'scripts/web-cloudflare-queue-release.mjs':'78ea388af3755aaac87ab257feedff3c893f4609',
+ 'scripts/cloudflare-web-queue-lifecycle.mjs':'cd9e6caabc1091a902283b268d0860d1d789d4f0',
  'scripts/cloudflare-web-infra-plan.mjs':'8c4a382a34ff7a548660b88380f93abd7a454880',
 });
 const HISTORICAL_DEV_RELEASE=Object.freeze({

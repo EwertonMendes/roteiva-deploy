@@ -11,11 +11,21 @@ const input=()=>({target:'dev',sourceSha,controllerSha:'a'.repeat(40),previousWo
   queue:name,dead_letter_queue:dlq,max_batch_size:1,max_batch_timeout:1,max_concurrency:1,max_retries:4
  }]}});
 function fixture(opts={}){
- const i=input(),p=planAdditiveQueues(i),byName=new Map(),byId=new Map(),writes=[];
+ const i=input();
+ if(opts.update){
+  i.before=structuredClone(i.after);i.after.consumers[0].max_retries=5;
+ }
+ const p=planAdditiveQueues(i),byName=new Map(),byId=new Map(),writes=[];
  let active=prev,auth=0;
  const make=n=>({queue_name:n,queue_id:(byName.size+1).toString(16).padStart(32,'0'),producers_total_count:0, consumers:[]});
  function add(n){const x=make(n);byName.set(n,x);byId.set(x.queue_id,x);return x;}
  if(opts.existing)add(name);
+ if(opts.update){
+  const q=add(name);add(dlq);
+  q.consumers=[{consumer_id:'f'.repeat(32),type:'worker',script_name:TARGETS.dev.worker,dead_letter_queue:dlq,
+   settings:{batch_size:1,max_wait_time_ms:1000,max_concurrency:1,max_retries:4,retry_delay:0}}];
+  if(opts.conflict)q.consumers[0].settings.another=17;
+ }
  const request=async (raw,{method,body})=>{
   const u=new URL(raw);
   assert.ok(u.pathname.startsWith('/client/v4/accounts/'+TARGETS.dev.account+'/queues'));
@@ -30,7 +40,7 @@ function fixture(opts={}){
    assert.ok(r);
    return success(method==='consumers'?(opts.badReadback&&r.consumers.length?[]:r.consumers):r);
   }
-  assert.equal(method,'POST');const b=JSON.parse(body);writes.push({tail,b});
+  assert.equal(method,opts.update?'PUT':'POST');const b=JSON.parse(body);writes.push({tail,b,method});
   if(tail===''){
    const made=add(b.queue_name);
    if(opts.uncertain)throw Error('connection aborted after create');
@@ -38,7 +48,8 @@ function fixture(opts={}){
   }
   const [,id,methodName]=tail.split('/');assert.equal(methodName,'consumers');
   assert.equal(active,next,'consumer before new code');
-  const c={...b,consumer_id:'f'.repeat(32)};byId.get(id).consumers.push(c);
+  const c={...b,consumer_id:'f'.repeat(32)};
+  if(opts.update)byId.get(id).consumers=[c];else byId.get(id).consumers.push(c);
   return success(c);
  };
  const lifecycle=createProtectedQueueLifecycle({input:i,approvedDigest:p.digest,token:'fixture',
@@ -80,4 +91,17 @@ test('stale authorization blocks remaining queue creation and missing readback s
  const x=fixture({staleAt:3});await assert.rejects(x.prepare());assert.equal(x.writes.length,1);
  const f=fixture({badReadback:true});await f.prepare();f.promote();await assert.rejects(f.activate(next));
  assert.equal(f.writes.length,3);
+});
+
+test('edits only the identified existing consumer after promotion, without creating any queue',async()=>{
+ const f=fixture({update:true});
+ assert.equal((await f.prepare()).created,0);assert.deepEqual(f.writes,[]);
+ f.promote();const receipt=await f.activate(next);
+ assert.equal(receipt.updated,1);assert.equal(receipt.created,0);assert.equal(f.writes[0].method,'PUT');
+ assert.equal(f.writes[0].b.settings.max_retries,5);
+ assert.equal(f.writes[0].tail.split('/').at(-1),'f'.repeat(32));
+});
+test('unknown live consumer settings fail before an update can overwrite them',async()=>{
+ const f=fixture({update:true,conflict:true});await assert.rejects(f.prepare(),/preparation stopped/);
+ assert.deepEqual(f.writes,[]);
 });
