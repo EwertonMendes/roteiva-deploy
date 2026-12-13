@@ -541,8 +541,8 @@ jobs:
           fi
           rm -f -- "$RUNNER_TEMP/web-firebase-receipt.json" "$RUNNER_TEMP/web-firebase-command.log" "$RUNNER_TEMP/web-firebase-hosting-baseline.json"
 
-  observe-scoped-dev-hosting:
-    name: Observe scoped Firebase DEV Hosting (no writes)
+  authorize-scoped-dev-observation:
+    name: Verify exact scoped DEV observation inputs without WIF
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
       github.ref == 'refs/heads/master' && github.actor_id == '33728924' && github.triggering_actor == 'EwertonMendes' &&
@@ -553,6 +553,38 @@ jobs:
       inputs.direct_firebase_phase == 'none' && inputs.direct_rehearsal_run_id != '' && inputs.direct_worker_run_id != '' &&
       !inputs.worker_only && !inputs.firestore_only && !inputs.frontend_only && !inputs.domain_cutover &&
       !inputs.mcp_activate && !inputs.mcp_stage && !inputs.billing_schema && inputs.mcp_retention == 'preserve'
+    runs-on: ubuntu-latest
+    environment: source-read
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      observed_payload: ${{ steps.proof.outputs.observed_payload }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Verify exact prior scoped providers and source with no cloud identity
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          FIREBASE_RUN: ${{ inputs.dev_hosting_publish_run_id }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          SOURCE_CI_RUN: ${{ inputs.scoped_source_ci_run_id }}
+          PARTITION_RUN: ${{ inputs.direct_rehearsal_run_id }}
+          WORKER_RUN: ${{ inputs.direct_worker_run_id }}
+          WORKER_OBSERVER_RUN: ${{ inputs.scoped_dev_worker_observation_run_id }}
+        run: node scripts/verify-web-dev-scoped-acceptance.mjs authorize
+
+  observe-scoped-dev-hosting:
+    name: Observe scoped Firebase DEV Hosting (no writes)
+    needs: authorize-scoped-dev-observation
+    if: needs.authorize-scoped-dev-observation.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: firebase-development
@@ -591,13 +623,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
-          SOURCE_SHA: ${{ inputs.sha }}
-          FIREBASE_RUN: ${{ inputs.dev_hosting_publish_run_id }}
-          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
-          SOURCE_CI_RUN: ${{ inputs.scoped_source_ci_run_id }}
-          PARTITION_RUN: ${{ inputs.direct_rehearsal_run_id }}
-          WORKER_RUN: ${{ inputs.direct_worker_run_id }}
-          WORKER_OBSERVER_RUN: ${{ inputs.scoped_dev_worker_observation_run_id }}
+          OBSERVED_PAYLOAD: ${{ needs.authorize-scoped-dev-observation.outputs.observed_payload }}
         run: node scripts/verify-web-dev-scoped-acceptance.mjs observe
 
   observe-direct-dev-hosting:

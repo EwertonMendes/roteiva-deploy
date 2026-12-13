@@ -1,5 +1,6 @@
 
 import assert from 'node:assert/strict';
+import {appendFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {verifyScopedDevCloudflareObservation} from './verify-web-cloudflare-dev-scoped-readback.mjs';
@@ -94,9 +95,24 @@ async function main(mode){
   e.GITHUB_ACTOR==='EwertonMendes'&&e.GITHUB_ACTOR_ID==='33728924'&&e.GITHUB_RUN_ATTEMPT==='1'&&e.GITHUB_REF==='refs/heads/master'&&
   e.GITHUB_WORKFLOW_SHA===e.GITHUB_SHA);
  const observe=mode==='observe';
- assert.ok(mode==='accept'||observe);
- assert.equal(e.GITHUB_WORKFLOW_REF,repo+'/.github/workflows/'+(observe?observer.file:acceptance.file)+'@refs/heads/master');
- if(!observe)assert.ok(e.CONFIRMATION==='ACEITO ESTA VERSAO ROTEIVA WEB DEV'&&!e.ACCESS_TOKEN&&!e.ACTIONS_ID_TOKEN_REQUEST_TOKEN&&!e.GOOGLE_APPLICATION_CREDENTIALS);
+ assert.ok(mode==='accept'||mode==='authorize'||observe);
+ assert.equal(e.GITHUB_WORKFLOW_REF,repo+'/.github/workflows/'+(mode==='accept'?acceptance.file:observer.file)+'@refs/heads/master');
+ if(mode==='accept')assert.equal(e.CONFIRMATION,'ACEITO ESTA VERSAO ROTEIVA WEB DEV');
+ if(!observe)assert.ok(!e.ACCESS_TOKEN&&!e.ACTIONS_ID_TOKEN_REQUEST_TOKEN&&!e.GOOGLE_APPLICATION_CREDENTIALS);
+ if(observe){
+  assert.ok(e.ACCESS_TOKEN&&e.FIREBASE_PROJECT_ID==='roteiva-web-dev'&&!e.SOURCE_READ_TOKEN);
+  const fields=(e.OBSERVED_PAYLOAD??'').split(' ');
+  const [source,root,core,runId,releaseId,versionId,hostingDigest]=fields;
+  assert.ok(fields.length===7&&sha.test(source)&&hash.test(root)&&hash.test(core)&&cap.test(runId)&&
+    cap.test(releaseId)&&version.test(versionId)&&hash.test(hostingDigest));
+  const current=client(repo,e.GH_TOKEN);
+  const exact=async()=>assert.equal((await current('/git/ref/heads/master')).object?.sha,e.GITHUB_SHA);
+  await exact();
+  await observeLiveFirebaseDev({proof:{source,root,core,runId,releaseId,versionId,hostingDigest},accessToken:e.ACCESS_TOKEN});
+  await exact();
+  console.log(observer.marker,fields.join(' '));
+  return;
+ }
  const api=client(repo,e.GH_TOKEN),sourceApi=client('EwertonMendes/roteiva-web',e.SOURCE_READ_TOKEN);
  const logs=async id=>{
   const result=spawnSync('gh',['api','--allow-escape-sequences','repos/'+repo+'/actions/jobs/'+id+'/logs'],
@@ -112,11 +128,10 @@ async function main(mode){
  await exact();
  const cf=await verifyScopedDevCloudflareObservation(args);
  const fb=await verifiedScopedFirebaseDevWriter({...args,cf});
- if(observe){
-  assert.ok(e.ACCESS_TOKEN&&e.FIREBASE_PROJECT_ID==='roteiva-web-dev');
-  await observeLiveFirebaseDev({proof:fb,accessToken:e.ACCESS_TOKEN});
+ if(mode==='authorize'){
   await exact();
-  console.log(observer.marker,[fb.source,fb.root,fb.core,fb.runId,fb.releaseId,fb.versionId,fb.hostingDigest].join(' '));
+  assert.ok(e.GITHUB_OUTPUT);
+  appendFileSync(e.GITHUB_OUTPUT,'observed_payload='+[fb.source,fb.root,fb.core,fb.runId,fb.releaseId,fb.versionId,fb.hostingDigest].join(' ')+'\n');
  }else{
   const observation=await checked({api,logs,runId:e.FIREBASE_OBSERVER_RUN,head:args.controllerSha,contract:observer});
   const result=bindScopedDevAcceptance({...args,cf,fb,observation});
