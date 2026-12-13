@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { verifyNoUploadDryReceipt, capturePrivateComparisonLog } from './verify-no-upload-source.mjs';
 import { verifyBuiltRelease } from './verify-web-sealed-stage.mjs';
@@ -128,16 +128,29 @@ function validateOutputTree(root, directory=root, limits={files:0,bytes:0}) {
   physical(directory);
   for(const name of readdirSync(directory)) {
     const approvedHidden=directory===join(root,'dist')&&name==='.nojekyll';
+    const inStorybook=directory===join(root,'dist','storybook') ||
+      directory.startsWith(join(root,'dist','storybook')+sep);
     if(!approvedHidden){
-      assert.match(name,/^[A-Za-z0-9_@+.,()!-][A-Za-z0-9_@+.,()!-]*$/,'Unexpected staged path component');
-      assert.ok(!name.startsWith('.')&&!name.endsWith('.')&&name.toLowerCase()!=='node_modules','Unsafe staged path');
+      if(name.startsWith('.')){
+        const code=directory===join(root,'dist','storybook')&&name==='.nojekyll'
+          ? 'storybookKnownMarker' : inStorybook ? 'storybookHidden' : 'coreHidden';
+        throw new SafeStageFailure(code);
+      }
+      if(!/^[A-Za-z0-9_@+.,()!-][A-Za-z0-9_@+.,()!-]*$/.test(name)||name.endsWith('.'))
+        throw new SafeStageFailure(inStorybook?'storybookName':'coreName');
+      if(name.toLowerCase()==='node_modules')throw new SafeStageFailure('modules');
     }
     const path=join(directory,name), st=lstatSync(path);
-    if(st.isDirectory()&&!st.isSymbolicLink()) validateOutputTree(root,path,limits);
-    else {
-      assert.ok(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size<=30_000_000,'Unexpected staged filesystem entry');
+    if(st.isDirectory()&&!st.isSymbolicLink()){
+      if(approvedHidden)throw new SafeStageFailure('type');
+      validateOutputTree(root,path,limits);
+    }else{
+      if(st.isSymbolicLink())throw new SafeStageFailure('link');
+      if(!st.isFile())throw new SafeStageFailure('type');
+      if(st.nlink!==1)throw new SafeStageFailure('hardlink');
+      if(st.size>30_000_000)throw new SafeStageFailure(inStorybook?'storybookFileLimit':'coreFileLimit');
       limits.files++; limits.bytes+=st.size;
-      assert.ok(limits.files<=2000&&limits.bytes<=180_000_000,'Staged release exceeded bound');
+      if(limits.files>2000||limits.bytes>180_000_000)throw new SafeStageFailure('totalLimit');
     }
   }
 }
@@ -148,6 +161,13 @@ const STAGE_MESSAGES=Object.freeze({
   checkout:'private checkout and pinned dependency metadata',
   output:'isolated output discovery',
   inventory:'host staged file inventory and safety',
+  storybookKnownMarker:'staged Storybook known dot marker not yet approved',
+  storybookHidden:'staged Storybook hidden path',coreHidden:'staged core hidden path',
+  storybookName:'staged Storybook path encoding',coreName:'staged core path encoding',
+  modules:'staged dependency directory',type:'staged non-regular filesystem type',
+  link:'staged symbolic link',hardlink:'staged hard link',
+  storybookFileLimit:'staged Storybook per-file limit',coreFileLimit:'staged core per-file limit',
+  totalLimit:'staged aggregate size and count limit',
   manifest:'staged manifest and target verification',
   parity:'core digest parity',
   copy:'host-owned stage copy',
