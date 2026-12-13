@@ -174,3 +174,26 @@ test('rejects nested pre/post-deploy hooks, Cloud Run and extension config befor
   const f=fixture(t,'dev',{'firebase.json':JSON.stringify({hosting,firestore,extensions:{unreviewed:'mock'}})});
   assert.throws(()=>guardFirebaseStage(f),/lifecycle hook/);
 });
+
+test('protected Firebase identity checks actual Rules readback and cross-project isolation without provider mutations',async()=>{
+  const {verifyDirectFirebaseIdentity}=await import('./verify-direct-firebase-identity.mjs');
+  let mode='valid';
+  const request=async (value, opts)=>{
+    const url=new URL(value);
+    assert.equal(url.origin,'https://cloudresourcemanager.googleapis.com');
+    assert.match(url.pathname,/^\/v1\/projects\/roteiva-web-(?:dev|prod):testIamPermissions$/);
+    const permissions=JSON.parse(opts.body).permissions;
+    assert.equal(opts.method,'POST');
+    assert.equal(opts.redirect,'error');
+    if(url.pathname.includes('-prod:')) return Response.json({permissions:mode==='foreign'?['firebaserules.rulesets.get']:[]});
+    return Response.json({permissions:permissions.filter(x=>!x.includes('.delete') &&
+      !(mode==='missing' && x==='firebaserules.rulesets.get'))});
+  };
+  const input={target:'development',projectId:'roteiva-web-dev',accessToken:'synthetic',request};
+  await verifyDirectFirebaseIdentity(input);
+  mode='missing';
+  await assert.rejects(verifyDirectFirebaseIdentity(input),/Missing Firebase.*rulesets.get/);
+  mode='foreign';
+  await assert.rejects(verifyDirectFirebaseIdentity(input),/other release environment/);
+  await assert.rejects(verifyDirectFirebaseIdentity({...input,projectId:'roteiva-web-prod'}),/Unexpected Firebase target/);
+});
