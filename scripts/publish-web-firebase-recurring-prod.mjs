@@ -11,7 +11,7 @@ import {guardFirebaseStage,prepareFirebaseHostingCopy,verifyFirebaseHostingCopy,
 import {inspectFirebaseRecurringProd} from './verify-web-firebase-recurring-prod-readiness.mjs';
 import {checkDevControllerContext} from './verify-dev-source-admission.mjs';
 const repo='EwertonMendes/roteiva-deploy',e=process.env,project='roteiva-web-prod';
-const writer={file:'web-cloudflare-current-master-prod.yml',blob:'1f45be96265cd878a7a1af23f8079bf3a1918377',
+const writer={file:'web-cloudflare-current-master-prod.yml',blob:'c2f2f08e92a5cafc84cd0217689f4cf2be739bb7',
  job:'Publish exact sealed Cloudflare Web PROD',step:'Verify exact ledger, promote one app version, and observe active MCP',
  marker:'ROTEIVA_WEB_CLOUDFLARE_RECURRING_PROD_V1'};
 const observer={file:'web-cloudflare-current-master-prod-observe.yml',blob:'657de93415cbf15da2d9163829fe4a85910700c0',

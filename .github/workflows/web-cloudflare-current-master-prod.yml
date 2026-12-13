@@ -23,6 +23,12 @@ on:
       previous_prod_worker:
         type: string
         required: true
+      queue_plan_id:
+        description: Optional reviewed additive PROD queue descriptor
+        type: string
+      queue_plan_digest:
+        description: Exact approved queue plan digest (required with descriptor)
+        type: string
       confirmation:
         type: string
         required: true
@@ -131,6 +137,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+          QUEUE_PLAN_ID: ${{ inputs.queue_plan_id }}
+          QUEUE_PLAN_DIGEST: ${{ inputs.queue_plan_digest }}
+          QUEUE_WRITES_ENABLED: ${{ vars.ROTEIVA_WEB_TRIGGER_PROD_QUEUE_ENABLED }}
           API_BASE_URL: ${{ vars.API_BASE_URL }}
         run: node scripts/publish-web-cloudflare-recurring-prod.mjs
       - name: Remove isolated build stage

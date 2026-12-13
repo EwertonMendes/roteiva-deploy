@@ -1,0 +1,126 @@
+name: Reconcile reviewed Cloudflare Web triggers without artifacts
+run-name: Reviewed Web triggers | ${{ inputs.target }} | ${{ inputs.mode }}
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cloudflare-web-triggers.yml'
+      - 'scripts/cloudflare-web-trigger-*.mjs'
+      - 'scripts/cloudflare-web-queue-lifecycle*.mjs'
+      - 'scripts/cloudflare-web-route-create*.mjs'
+      - 'scripts/web-cloudflare-queue-release*.mjs'
+      - 'infra/approved/cloudflare-triggers/**'
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        required: true
+        options: [dev, prod]
+      mode:
+        type: choice
+        required: true
+        options: [plan, verify, apply, route-plan, route-apply]
+      source_sha:
+        type: string
+        required: true
+      source_ci_run:
+        type: string
+        required: true
+      plan_id:
+        type: string
+        required: true
+      approved_digest:
+        description: Exact digest from plan (verify/apply only)
+        type: string
+        required: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && format('firebase-release-identity-{0}', inputs.target == 'prod' && 'production' || 'development') || format('trigger-ci-pr-{0}', github.event.pull_request.number) }}
+  queue: max
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - run: node --test scripts/cloudflare-web-trigger-*.test.mjs scripts/cloudflare-web-queue-lifecycle.test.mjs scripts/cloudflare-web-route-create.test.mjs scripts/web-cloudflare-queue-release.test.mjs scripts/web-cloudflare-dev-scoped.test.mjs scripts/verify-web-cloudflare-dev-scoped-readback.test.mjs scripts/web-cloudflare-recurring-prod.test.mjs scripts/publish-web-firebase-recurring-prod.test.mjs
+  plan:
+    needs: test
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.ref == 'refs/heads/master' && github.run_attempt == 1 &&
+      github.actor_id == '33728924' && github.triggering_actor == 'EwertonMendes'
+    environment: source-read
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Bind reviewed descriptor to exact source without Cloudflare credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_CI_RUN: ${{ inputs.source_ci_run }}
+          TARGET: ${{ inputs.target }}
+          PLAN_ID: ${{ inputs.plan_id }}
+          PLAN_MODE: ${{ startsWith(inputs.mode, 'route-') && 'route-plan' || 'plan' }}
+        run: node scripts/cloudflare-web-trigger-release.mjs "$PLAN_MODE"
+  reconcile:
+    needs: plan
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.ref == 'refs/heads/master' && github.run_attempt == 1 &&
+      github.actor_id == '33728924' && github.triggering_actor == 'EwertonMendes' &&
+      ((inputs.mode == 'verify' && vars.ROTEIVA_WEB_TRIGGER_VERIFY_ENABLED == 'true') ||
+      (inputs.mode == 'apply' && inputs.target == 'dev' && vars.ROTEIVA_WEB_TRIGGER_DEV_APPLY_ENABLED == 'true') ||
+      (inputs.mode == 'route-apply' && inputs.target == 'prod' && vars.ROTEIVA_WEB_TRIGGER_PROD_ROUTE_ENABLED == 'true'))
+    environment: ${{ inputs.target == 'prod' && 'cloudflare-production' || 'cloudflare-development' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Verify exact protected trigger convergence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_CI_RUN: ${{ inputs.source_ci_run }}
+          TARGET: ${{ inputs.target }}
+          PLAN_ID: ${{ inputs.plan_id }}
+          APPROVED_DIGEST: ${{ inputs.approved_digest }}
+          MODE: ${{ inputs.mode }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/cloudflare-web-trigger-release.mjs "$MODE"
+  outcome:
+    needs: [plan, reconcile]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      PLAN: ${{ needs.plan.result }}
+      RECONCILE: ${{ needs.reconcile.result }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - run: |
+          test "$PLAN" = success
+          if [ "$MODE" != plan ] && [ "$MODE" != route-plan ]; then test "$RECONCILE" = success; fi

@@ -15,6 +15,12 @@ on:
         description: The canonical active DEV Worker version to preserve for rollback
         required: true
         type: string
+      queue_plan_id:
+        description: Optional reviewed additive DEV queue descriptor
+        type: string
+      queue_plan_digest:
+        description: Exact approved queue plan digest (required with descriptor)
+        type: string
 permissions: {}
 concurrency:
   group: firebase-release-identity-development
@@ -98,5 +104,8 @@ jobs:
           CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
           API_BASE_URL: ${{ vars.API_BASE_URL }}
           STAGE: ${{ steps.scoped.outputs.stage_path }}
+          QUEUE_PLAN_ID: ${{ inputs.queue_plan_id }}
+          QUEUE_PLAN_DIGEST: ${{ inputs.queue_plan_digest }}
+          QUEUE_WRITES_ENABLED: ${{ vars.ROTEIVA_WEB_TRIGGER_DEV_APPLY_ENABLED }}
           BUILT_PARTITION_ROOT: ${{ steps.scoped.outputs.partition_root }}
         run: node scripts/publish-web-cloudflare-dev-scoped.mjs

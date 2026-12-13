@@ -6,7 +6,7 @@ import { exactSingleVersion, recurringProdMessage } from './web-cloudflare-recur
 import {verifyRecurringCfProdAuthority,recurringProdProofApi,recurringProdProofLogs} from './verify-web-cloudflare-recurring-prod-authority.mjs';
 
 const controller='EwertonMendes/roteiva-deploy',sourceRepo='EwertonMendes/roteiva-web';
-const writerPin=Object.freeze({file:'web-cloudflare-current-master-prod.yml',blob:'1f45be96265cd878a7a1af23f8079bf3a1918377',
+const writerPin=Object.freeze({file:'web-cloudflare-current-master-prod.yml',blob:'c2f2f08e92a5cafc84cd0217689f4cf2be739bb7',
  job:'Publish exact sealed Cloudflare Web PROD',step:'Verify exact ledger, promote one app version, and observe active MCP',
  marker:'ROTEIVA_WEB_CLOUDFLARE_RECURRING_PROD_V1'});
 const base='/client/v4/accounts/'+ACCOUNT+'/workers/scripts/'+APP;

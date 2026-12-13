@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyScopedDevCloudflareObservation, verifyScopedDevCloudflarePublication, SCOPED_CLOUDFLARE_AUTHORITIES } from './verify-web-cloudflare-dev-scoped-readback.mjs';
+import { verifyScopedDevCloudflareObservation, verifyScopedDevCloudflarePublication, SCOPED_CLOUDFLARE_AUTHORITIES, HISTORICAL_AUTHORITIES } from './verify-web-cloudflare-dev-scoped-readback.mjs';
 import { observeScopedDevLive, scopedObserverReads } from './observe-web-cloudflare-dev-scoped.mjs';
 const sha='a'.repeat(40),ctl='b'.repeat(40),root='c'.repeat(64),core='d'.repeat(64),ledger='e'.repeat(64);
 const active='11111111-1111-1111-1111-111111111111',old='22222222-2222-2222-2222-222222222222';
@@ -128,6 +128,7 @@ function historicalFixture(){
    if(k.startsWith(oldPath))f.ctlRows[k.replace(oldPath,path)]=val;
    if(k.startsWith('/contents/')&&k.includes('?ref=')&&!k.includes('scoped-readback.yml'))f.ctlRows[k.replace(ctl,archived)]=val;
  }
+ for(const [p,h] of Object.entries(HISTORICAL_AUTHORITIES))f.ctlRows['/contents/'+p+'?ref='+archived]={sha:h};
  Object.assign(f.ctlRows[path],{id:Number(writerRun),head_sha:archived});
  const jobs=f.ctlRows[path+'/attempts/1/jobs?per_page=100'].jobs;
  Object.assign(jobs[0],{id:151193924396,head_sha:archived});
