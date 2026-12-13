@@ -78,10 +78,55 @@ export async function verifiedDevAcceptance({api,logs,acceptRunId,sourceSha,cont
     devHostingRelease:DEV_FIREBASE.releaseId,devHostingVersion:DEV_FIREBASE.versionId};
 }
 
-export async function verifiedProdWorker({api,logs,workerRunId,sourceSha,prodCore,controllerSha}) {
+export const RECOVERED_WORKER=Object.freeze({
+  runId:'49140069421',jobId:151162765852,controller:'e4d995e276c5b15f727f3b9dcceebc1dc34a94a4',
+  workflowBlob:'bdc4b8cd8fea59bd4a8fa47616290ef16aa51220',
+  source:'f4d1ba0882de987ff38a9bd79253f34e54638c5b',
+  core:'bccb39e508a347f2a609ce158d8f0b069d5319cba0f997d48ea3ac081033711e',
+  version:'f270586b-6d12-4c28-afc1-accd087f067a'
+});
+
+async function verifiedHistoricalFailedWorker({api,logs,workerRunId,sourceSha,prodCore}) {
+  const pin=RECOVERED_WORKER, file='web-cloudflare-direct-prod.yml';
+  assert.equal(workerRunId,pin.runId);
+  assert.equal(sourceSha,pin.source);
+  assert.equal(prodCore,pin.core);
+  const workflow=await api('/actions/workflows/'+file);
+  assert.ok(workflow.state==='active' && workflow.path==='.github/workflows/'+file && Number.isSafeInteger(workflow.id));
+  assert.equal((await api('/contents/.github/workflows/'+file+'?ref='+pin.controller)).sha,pin.workflowBlob);
+  const endpoint='/actions/runs/'+pin.runId;
+  const stable=run=>assert.ok(run.id===Number(pin.runId) && run.workflow_id===workflow.id &&
+    run.head_sha===pin.controller && run.head_branch==='master' && run.event==='workflow_dispatch' &&
+    run.status==='completed' && run.conclusion==='failure' && run.run_attempt===1 &&
+    run.repository?.id===CONTROLLER && run.head_repository?.id===CONTROLLER &&
+    run.actor?.id===OWNER && run.triggering_actor?.id===OWNER,'Unexpected original failed writer provenance');
+  stable(await api(endpoint));
+  const matches=(await api(endpoint+'/attempts/1/jobs?per_page=25')).jobs?.filter(job=>job.name==='Publish sealed Cloudflare Web PROD')??[];
+  const [job]=matches;
+  assert.ok(matches.length===1 && job.id===pin.jobId && job.head_sha===pin.controller && job.status==='completed' && job.conclusion==='failure');
+  for(const [name,conclusion] of [
+    ['Rebuild exact active PROD stage with no provider authority in the candidate','success'],
+    ['Verify approved D1 ledger, exact live Cloudflare PROD version and Worker health','failure'],
+  ]) {
+    const steps=job.steps?.filter(step=>step.name===name)??[];
+    assert.ok(steps.length===1 && steps[0].status==='completed' && steps[0].conclusion===conclusion,'Original failure occurred outside the reviewed recovery point');
+  }
+  const raw=await logs(job.id);
+  assert.ok(typeof raw==='string' && Buffer.byteLength(raw)<=16*1024*1024);
+  const lines=raw.split(/\r?\n/).map(line=>line.replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z /,''));
+  assert.equal(lines.filter(line=>line==='Cloudflare PROD stopped at approved single-version app traffic promotion; no successful PROD receipt. Check current live state before any separately approved action.').length,1);
+  assert.ok(!lines.some(line=>line.startsWith(cloudflare+' ')),'Original failed writer cannot also claim success');
+  stable(await api(endpoint));
+  return {sourceSha,prodCore,version:pin.version,historicalFailure:true};
+}
+
+export async function verifiedProdWorker({api,logs,workerRunId,sourceSha,prodCore,controllerSha,allowHistoricalFailure=false}) {
   assert.match(sourceSha,SHA);
   assert.match(prodCore,SHA256);
   assert.match(controllerSha,SHA);
+  if(allowHistoricalFailure && workerRunId===RECOVERED_WORKER.runId) {
+    return verifiedHistoricalFailedWorker({api,logs,workerRunId,sourceSha,prodCore});
+  }
   const raw=await checkedLogs({api,logs,runId:workerRunId,controllerSha,
     workflowFile:'web-cloudflare-direct-prod.yml',jobName:'Publish sealed Cloudflare Web PROD',
     gateStep:'Verify approved D1 ledger, exact live Cloudflare PROD version and Worker health'});
