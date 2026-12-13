@@ -128,3 +128,31 @@ test('Hosting requires same-source Worker receipt pinned to the same controller 
   methods['/actions/workflows/12/runs?branch=master&event=workflow_dispatch&per_page=10'].workflow_runs.unshift({...run,id:32});
   await assert.rejects(requireWebDevWorker(input),/superseded/);
 });
+
+test('production convergence reads only canonical live rules and keeps creation pending', async ()=>{
+  const {observeFirebase}=await import('./prepare-web-firebase-indexes.mjs');
+  const project='roteiva-web-prod';
+  const rule='rules_version = "2";';
+  const release='projects/'+project+'/releases/cloud.firestore';
+  const ruleset='projects/'+project+'/rulesets/synthetic-only';
+  const fields=[{fieldPath:'one',order:'ASCENDING'},{fieldPath:'two',order:'DESCENDING'}];
+  const desired={indexes:[{collectionGroup:'synthetic',queryScope:'COLLECTION',fields}],fieldOverrides:[]};
+  const seen=[];
+  const request=async url=>{
+    seen.push(url.href);
+    assert.match(url.pathname,/^\/v1\/projects\/roteiva-web-prod\//);
+    if(url.hostname==='firestore.googleapis.com'){
+      return {indexes:[{name:'projects/'+project+'/databases/(default)/collectionGroups/synthetic/indexes/demo',
+        queryScope:'COLLECTION',fields,state:'CREATING'}]};
+    }
+    if(url.pathname==='/v1/'+release)return {name:release,rulesetName:ruleset};
+    if(url.pathname==='/v1/'+ruleset)return {name:ruleset,source:{files:[{name:'firestore.rules',content:rule}]}};
+    assert.fail('unexpected request');
+  };
+  const state=await observeFirebase({target:'prod',desired,expectedRulesSha256:sha(rule),request});
+  assert.equal(state.rulesMatch,true);
+  assert.equal(state.indexes.pending,1);
+  assert.equal(state.indexes.missing,0);
+  assert.equal(state.converged,false);
+  assert.equal(seen.length,4);
+});
