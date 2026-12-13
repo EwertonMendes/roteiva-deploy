@@ -156,3 +156,19 @@ test('production convergence reads only canonical live rules and keeps creation 
   assert.equal(state.converged,false);
   assert.equal(seen.length,4);
 });
+
+test('rejects nested pre/post-deploy hooks, Cloud Run and extension config before credentials',t=>{
+  const hosting={site:'roteiva-web-dev',public:'dist'};
+  const firestore={rules:'firestore.rules',indexes:'firestore.indexes.json'};
+  for(const extra of [
+    {rewrites:[{source:'**',run:{serviceId:'unexpected'}}]},
+    {rewrites:[{source:'**',destination:'/index.html',postdeploy:'unexpected'}]},
+    {headers:[{source:'**',headers:[{key:'X-Test',value:'a',predeploy:'unexpected'}]}]},
+    {source:'.'},
+  ]){
+    const f=fixture(t,'dev',{'firebase.json':JSON.stringify({hosting:{...hosting,...extra},firestore})});
+    assert.throws(()=>guardFirebaseStage(f),/hook|Hosting/);
+  }
+  const f=fixture(t,'dev',{'firebase.json':JSON.stringify({hosting,firestore,extensions:{unreviewed:'mock'}})});
+  assert.throws(()=>guardFirebaseStage(f),/lifecycle hook/);
+});
