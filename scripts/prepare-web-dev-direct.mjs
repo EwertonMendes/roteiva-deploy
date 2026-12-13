@@ -142,14 +142,40 @@ function validateOutputTree(root, directory=root, limits={files:0,bytes:0}) {
   }
 }
 
+const STAGE_MESSAGES=Object.freeze({
+  provenance:'reviewed source CI and digest provenance',
+  config:'public build configuration validation',
+  checkout:'private checkout and pinned dependency metadata',
+  output:'isolated output discovery',
+  inventory:'host staged file inventory and safety',
+  manifest:'staged manifest and target verification',
+  parity:'core digest parity',
+  copy:'host-owned stage copy',
+  rehash:'host-owned stage rehash',
+  cleanup:'private scratch cleanup and output emission',
+});
+class SafeStageFailure extends Error {
+  constructor(code, summary={}){
+    const fields=[];
+    if(Number.isSafeInteger(summary.files)&&summary.files>=0&&summary.files<=2000)fields.push('files='+summary.files);
+    if(/^[a-f0-9]{64}$/.test(summary.observed??''))fields.push('observed='+summary.observed);
+    if(/^[a-f0-9]{64}$/.test(summary.expected??''))fields.push('expected='+summary.expected);
+    super('Protected Web preparation failed at '+STAGE_MESSAGES[code]+(fields.length?' ('+fields.join(', ')+')':'')+'.');
+  }
+}
+const safeStage=(code,fn)=>{
+  try{return fn();}
+  catch(error){if(error instanceof SafeStageFailure)throw error;throw new SafeStageFailure(code);}
+};
 export function verifyPilotStage(root, verifiedDigest, verify=verifyBuiltRelease) {
   assert.equal(verifiedDigest,PILOT.core,'Unexpected core receipt from exact rehearsal');
-  validateOutputTree(root);
-  const stage=verify(root,'dev',PILOT.sha);
+  safeStage('inventory',()=>validateOutputTree(root));
+  const stage=safeStage('manifest',()=>verify(root,'dev',PILOT.sha));
   assert.equal(stage.sourceSha,PILOT.sha);
-  assert.equal(stage.core.sha256,PILOT.core,'Isolated build differs from accepted rehearsal core; no provider may publish');
-  assert.ok(stage.storybook?.owner==='firebase-hosting' && /^[a-f0-9]{64}$/.test(stage.storybook.sha256),
-    'DEV Storybook payload was not independently sealed');
+  if(stage.core.sha256!==PILOT.core)
+    throw new SafeStageFailure('parity',{files:stage.core.files,observed:stage.core.sha256,expected:PILOT.core});
+  safeStage('manifest',()=>assert.ok(stage.storybook?.owner==='firebase-hosting' &&
+    /^[a-f0-9]{64}$/.test(stage.storybook.sha256),'DEV Storybook payload was not independently sealed'));
   return stage;
 }
 
@@ -170,8 +196,14 @@ async function run(){
   };
   const dry=await verifyNoUploadDryReceipt({api,jobLogs:id=>capturePrivateComparisonLog({id,token:SOURCE_READ_TOKEN}),
     requestedSha:RELEASE_SHA,rehearsalRunId:REHEARSAL_RUN_ID});
-  assert.equal(dry.coreSha256,PILOT.core);
-  const config=await readPublicBuildConfig(api,process.env.ROTEIVA_WEB_PUBLIC_BUILD_CONFIG);
+  safeStage('provenance',()=>assert.equal(dry.coreSha256,PILOT.core));
+  let config;
+  try {config=await readPublicBuildConfig(api,process.env.ROTEIVA_WEB_PUBLIC_BUILD_CONFIG);}
+  catch (error) {
+    if (/^Source public build metadata read denied \(HTTP \d{3}\)\.$/.test(error.message)) throw error;
+    throw new SafeStageFailure('config');
+  }
+  console.log('WEB_PREPARE_PHASE source provenance and public variables verified');
   const temp=mkdtempSync(join(realpathSync(RUNNER_TEMP),'web-direct-dev-'));
   const clone=join(temp,'clone'), source=join(temp,'source'), metadata=join(temp,'metadata'), cache=join(temp,'cache');
   for(const path of [clone,source,metadata,cache]) mkdirSync(path,{mode:0o700});
@@ -186,7 +218,7 @@ async function run(){
         GIT_CONFIG_VALUE_0:'AUTHORIZATION: basic '+auth}},'git fetch');
     for(const [rel,expected] of Object.entries(META)){
       const data=silent('git',['show',RELEASE_SHA+':'+rel],{cwd:clone,env:gitEnv},'lock read');
-      assert.equal(blob(data),expected,'Unreviewed dependency or configuration blob');
+      safeStage('checkout',()=>assert.equal(blob(data),expected,'Unreviewed dependency or configuration blob'));
       const path=join(metadata,rel); mkdirSync(resolve(path,'..'),{recursive:true});
       if(rel.endsWith('package.json')){
         const pkg=JSON.parse(data);
@@ -207,7 +239,8 @@ async function run(){
     silent('docker',dockerArgs({...identity,kind:'bootstrap',data:metadata}),{env:dockerEnv},'metadata-only dependency prefetch');
     rmSync(metadata,{recursive:true,force:true});
     silent('docker',dockerArgs({...identity,kind:'compile',data:source,env:config}),{env:dockerEnv},'isolated offline compile');
-    const stage=physical(join(physical(join(source,'release-output')),'package'));
+    console.log('WEB_PREPARE_PHASE isolated offline compilation completed');
+    const stage=safeStage('output',()=>physical(join(physical(join(source,'release-output')),'package')));
     const verified=verifyPilotStage(stage,dry.coreSha256);
     const folder=join(temp,'sealed-stage');
     // A host-owned copy will be rehashed again immediately before protected publishing.
@@ -220,9 +253,9 @@ async function run(){
         else writeFileSync(out,regular(input,30_000_000),{mode:0o600,flag:'wx'});
       }
     };
-    transfer(stage,folder);
-    assert.deepEqual(verifyPilotStage(folder,dry.coreSha256),verified,'Host sealed copy changed');
-    rmSync(source,{recursive:true,force:true});rmSync(cache,{recursive:true,force:true});
+    safeStage('copy',()=>transfer(stage,folder));
+    safeStage('rehash',()=>assert.deepEqual(verifyPilotStage(folder,dry.coreSha256),verified,'Host sealed copy changed'));
+    safeStage('cleanup',()=>{rmSync(source,{recursive:true,force:true});rmSync(cache,{recursive:true,force:true});});
     assert.match(folder,/^\/[a-zA-Z0-9._/-]+$/);
     appendFileSync(process.env.GITHUB_OUTPUT,
       'stage_path='+folder+'\ncore_sha256='+verified.core.sha256+'\nsource_sha='+verified.sourceSha+'\n');
@@ -231,7 +264,7 @@ async function run(){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(error=>{
   // assert.deepEqual on filesystem metadata may expose private staged paths. Emit only bounded contextual error.
-  const message=typeof error.message==='string'&&/^Private Web [a-zA-Z -]+ failed; command output suppressed$/.test(error.message)
+  const message=error instanceof SafeStageFailure||typeof error.message==='string'&&/^Private Web [a-zA-Z -]+ failed; command output suppressed$/.test(error.message)
     || /^Source public build metadata read denied \(HTTP \d{3}\)\.$/.test(error.message)
     ? error.message : 'Protected Web preparation failed; no publication prerequisites were emitted.';
   console.error(message);

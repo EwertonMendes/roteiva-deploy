@@ -45,9 +45,9 @@ test('host rejects staged alias or independently different digest',t=>{
   const receipt={sourceSha:PILOT.sha,core:{sha256:PILOT.core},storybook:{owner:'firebase-hosting',sha256:'a'.repeat(64)}};
   assert.equal(verifyPilotStage(root,PILOT.core,()=>receipt),receipt);
   assert.throws(()=>verifyPilotStage(root,'b'.repeat(64),()=>receipt),/Unexpected core receipt/);
-  assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>({...receipt,core:{sha256:'b'.repeat(64)}})),/differs from accepted/);
+  assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>({...receipt,core:{sha256:'b'.repeat(64)}})),/core digest parity/);
   symlinkSync(join(root,'worker.js'),join(root,'alias.js'));
-  assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>receipt),/filesystem entry/);
+  assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>receipt),/file inventory and safety/);
 });
 
 const env={CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_D1_DATABASE_ID:db,API_BASE_URL:apiBase};
@@ -116,7 +116,7 @@ test('allows only the existing core-hashed dist/.nojekyll marker, not other dot 
   const receipt={sourceSha:PILOT.sha,core:{sha256:PILOT.core},storybook:{owner:'firebase-hosting',sha256:'c'.repeat(64)}};
   assert.equal(verifyPilotStage(root,PILOT.core,()=>receipt),receipt);
   writeFileSync(join(root,'dist','.env'),'UNSAFE');
-  assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>receipt),/Unsafe staged path/);
+  assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>receipt),/file inventory and safety/);
 });
 
 test('reads exactly five public build keys privately and rejects extra masked fields',async()=>{
@@ -157,4 +157,14 @@ test('only scoped XDG caches persist between metadata bootstrap and offline buil
   assert.match(offline.at(-1),/pnpm install --frozen-lockfile --offline/);
   assert.equal(isolateDiagnostic(42),'isolated pnpm cached registry metadata');
   assert.equal(isolateDiagnostic(44),'isolated pnpm package integrity');
+});
+
+test('host reports only bounded stage/category plus core count and hashes on parity failure',t=>{
+  const root=mkdtempSync(join(tmpdir(),'web-core-mismatch-test-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  writeFileSync(join(root,'secret-candidate-path.txt'),'test');
+  assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>({
+    sourceSha:PILOT.sha,core:{files:186,sha256:'d'.repeat(64)},
+  })),error=>/core digest parity.*files=186.*observed=d{64}.*expected=[a-f0-9]{64}/.test(error.message)&&
+    !error.message.includes('secret-candidate-path'));
 });
