@@ -6,7 +6,7 @@ import {dirname,join,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {prepareAdmittedDevArchive} from './prepare-admitted-dev-archive.mjs';
 import {checkDevControllerContext,verifyDevSourceAdmission} from './verify-dev-source-admission.mjs';
-import {verifyMasterDevPartitionRelease} from './verify-web-dev-master-partition-receipt.mjs';
+import {verifyMasterDevPartitionForContinuation} from './verify-web-dev-master-partition-receipt.mjs';
 import {scopedDevDockerArgs,readDevBenchmarkApi} from './rehearse-web-dev-provider-open-pr.mjs';
 import {IMAGE,readPublicBuildConfig,isolateDiagnostic} from './prepare-web-dev-direct.mjs';
 import {sealFirebaseDevStorybook} from './verify-web-provider-partition.mjs';
@@ -86,7 +86,7 @@ export async function stageScopedFirebaseDev(e=process.env){
   assert.equal(process.platform,'linux');assert.ok(process.getuid()>0&&process.getgid()>0);
   assert.ok(!e.FIREBASE_TOKEN&&!e.GOOGLE_APPLICATION_CREDENTIALS&&!e.ACCESS_TOKEN,'Prepare must precede Firebase authentication');
   const ctx=readContext(e);
-  const proof=await verifyMasterDevPartitionRelease(ctx), worker=await observer(ctx);
+  const proof=await verifyMasterDevPartitionForContinuation(ctx), worker=await observer(ctx);
   const request={mode:'reviewed-master-dev',sourceSha:ctx.sourceSha,expectedMaster:ctx.sourceSha,runId:ctx.ciRunId};
   const admit=r=>verifyDevSourceAdmission({sourceApi:ctx.sourceApi,...r});
   const env=await readPublicBuildConfig(ctx.sourceApi,e.ROTEIVA_WEB_PUBLIC_BUILD_CONFIG);
@@ -124,7 +124,7 @@ export async function stageScopedFirebaseDev(e=process.env){
     const {stage,seal}=stagedTree(root,e.RUNNER_TEMP);
     const storybook=sealFirebaseDevStorybook(stage);
     const receipt=guardScopedFirebaseDevStage({stage,masterProof:proof,ownerStorybook:storybook});
-    assert.deepEqual(await verifyMasterDevPartitionRelease(ctx),proof);
+    assert.deepEqual(await verifyMasterDevPartitionForContinuation(ctx),proof);
     assert.deepEqual(await observer(ctx),worker);
     writeFileSync(seal,JSON.stringify({storybook,receipt,worker}),{mode:0o600,flag:'wx'});
     appendFileSync(e.GITHUB_OUTPUT,'scope_root='+root+'\n');
@@ -135,7 +135,7 @@ export async function deployScopedFirebaseDev(e=process.env){
   const {root,stage,seal}=stagedTree(e.SCOPED_STAGE_ROOT,e.RUNNER_TEMP);
   try{
     const ctx=readContext(e);
-    const masterProof=await verifyMasterDevPartitionRelease(ctx);
+    const masterProof=await verifyMasterDevPartitionForContinuation(ctx);
     const readback=()=>observer(ctx);
     const sealed=JSON.parse(readFileSync(seal,'utf8'));
     assert.deepEqual(await readback(),sealed.worker);
