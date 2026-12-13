@@ -123,12 +123,15 @@ export function recurringDockerArgs(args,sourceSha){
   return original;
 }
 
-export function inspectRecurringStage(root,sourceSha,verify=verifyBuiltRelease){
+export function inspectRecurringStage(root,sourceSha,verify=verifyBuiltRelease,diagnose=()=>{}){
+  diagnose('stage-inventory');
   safeStage('inventory',()=>validateOutputTree(root));
+  diagnose('manifest-and-source');
   const stage=safeStage('manifest',()=>verify(root,'prod',sourceSha));
   assert.equal(stage.sourceSha,sourceSha);
   assert.equal(stage.storybook,null,'Storybook cannot enter PROD');
   const read=rel=>JSON.parse(regular(join(root,rel)));
+  diagnose('active-mcp-shape');
   safeStage('manifest',()=>verifyProdActivationShape({profile,web:read('dist/roteiva-build.json'),
     api:read('api/wrangler.jsonc').env.prod,issuer:read('mcp/issuer.wrangler.jsonc'),server:read('mcp/server.wrangler.jsonc')}));
   return stage;
@@ -159,6 +162,9 @@ function controllerJobLog(id,token){
   return r.stdout;
 }
 
+let phase='initial-context';
+const mark=step=>{phase=step;console.log('WEB_CURRENT_PROD_REPRO_PHASE '+step);};
+
 async function run(){
   const env=process.env;
   checkDevControllerContext(env);
@@ -174,10 +180,12 @@ async function run(){
   const sourceApi=service(SOURCE,env.SOURCE_READ_TOKEN),api=service(CONTROLLER,env.GH_TOKEN);
   const args={api,sourceApi,logs:id=>controllerJobLog(id,env.GH_TOKEN),controllerSha:env.GITHUB_SHA,
     sourceSha:env.SOURCE_SHA,sourceCiRunId:env.SOURCE_CI_RUN_ID,sourceCiAttempt:env.SOURCE_CI_ATTEMPT,admissionRunId:env.ADMISSION_RUN_ID};
+  mark('admission-proof');
   const admission=await verifyProdReproAdmission(args);
   const sha=admission.sourceSha;
+  mark('public-build-config');
   const config=await readPublicBuildConfig(sourceApi,env.ROTEIVA_WEB_PUBLIC_BUILD_CONFIG);
-  console.log('WEB_CURRENT_PROD_REPRO_PHASE read-only source evidence authenticated');
+  mark('source-archive-and-reviewed-package-metadata');
   const temp=mkdtempSync(join(realpathSync(env.RUNNER_TEMP),'web-recurring-prod-repro-'));
   const clone=join(temp,'clone');
   const gitEnv={PATH:env.PATH,HOME:temp,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0'};
@@ -201,8 +209,11 @@ async function run(){
     assert.ok(tree.split('\n').every(line=>/^100(?:644|755) blob [0-9a-f]{40}\t/.test(line)));
     const archive=silent('git',['archive','--format=tar',sha],{cwd:clone,env:gitEnv,maxBuffer:tarLimit},'clean source export');
     rmSync(clone,{recursive:true,force:true});
+    mark('pinned-toolchain-pull');
     silent('docker',['pull',IMAGE],{env:dockerEnv},'approved toolchain pull');
     const compile=suffix=>{
+      const checked=step=>mark('build-'+suffix+'-'+step);
+      checked('extract-reviewed-source');
       const source=join(temp,'source-'+suffix),metadata=join(temp,'metadata-'+suffix),cache=join(temp,'cache-'+suffix);
       for(const path of [source,metadata,cache])mkdirSync(path,{mode:0o700});
       for(const [rel,data] of pinned){
@@ -213,17 +224,25 @@ async function run(){
         env:gitEnv,input:archive,stdio:['pipe','pipe','pipe'],timeout:60000,maxBuffer:6_000_000});
       assert.equal(unpack.status,0,'Private source extraction failed');
       const identity={uid:process.getuid(),gid:process.getgid(),cache};
+      checked('metadata-only-prefetch');
       silent('docker',recurringDockerArgs({...identity,kind:'bootstrap',data:metadata},sha),{env:dockerEnv},'metadata-only dependency prefetch');
       rmSync(metadata,{recursive:true,force:true});
+      checked('offline-compile');
       silent('docker',recurringDockerArgs({...identity,kind:'compile',data:source,env:config},sha),{env:dockerEnv},'isolated offline compile');
+      checked('stage-root');
       const stage=safeStage('output',()=>physical(join(physical(join(source,'release-output')),'package')));
-      const verified=inspectRecurringStage(stage,sha);
+      const verified=inspectRecurringStage(stage,sha,verifyBuiltRelease,checked);
+      checked('scoped-partition');
       const {receipt:partition}=releasePartitionFromFullStage(stage,{target:'prod',profile,sourceSha:sha,reviewedAggregate:verified.core.sha256});
       const digest={manifestSha256:verified.manifestSha256, files:verified.files, partition};
+      checked('stage-cleanup');
       rmSync(source,{recursive:true,force:true});rmSync(cache,{recursive:true,force:true});
       return digest;
     };
-    const verified=compareRecurringBuilds(compile('a'),compile('b'));
+    const first=compile('a'), second=compile('b');
+    mark('independent-byte-parity');
+    const verified=compareRecurringBuilds(first,second);
+    mark('final-provenance-reread');
     const after=await verifyProdReproAdmission(args);
     assert.deepEqual(after,admission);
     console.log('ROTEIVA_WEB_PROD_CURRENT_MASTER_REPRO_V1 '+JSON.stringify({
@@ -237,6 +256,6 @@ async function run(){
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(error=>{
   const message=error instanceof SafeStageFailure||/^Private Web [a-zA-Z -]+ failed; command output suppressed$/.test(error.message)
     ||/^Public build variable read denied \(HTTP \d{3}\)\.$/.test(error.message)
-    ? error.message:'Read-only production rehearsal stopped before a proof could be issued.';
+    ? error.message:'Read-only production rehearsal stopped at '+phase+'; no proof emitted.';
   console.error(message);process.exitCode=1;
 });
