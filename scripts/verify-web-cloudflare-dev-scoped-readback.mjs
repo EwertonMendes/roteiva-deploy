@@ -11,7 +11,7 @@ export const SCOPED_CLOUDFLARE_AUTHORITIES=Object.freeze({
  'scripts/prepare-web-dev-cloudflare-scope.mjs':'63aeee32f3424535f9a5c85840d797022df03087',
  'scripts/publish-web-cloudflare-dev-scoped.mjs':'cef2aa4f19cc5995857d8d3ad9a85ef9bc419ed8',
  'scripts/publish-web-cloudflare-direct-dev.mjs':'42fbeeca6930aa77e66a4b1bebbba4baebd31c8d',
- 'scripts/prepare-admitted-dev-archive.mjs':'52bb2aa8772edbae9b6bd82833cb966b8f86434b',
+ 'scripts/prepare-admitted-dev-archive.mjs':'e93a978628b8b2702bb1534ebe215abf3adb1b6b',
  'scripts/stage-web-cloudflare-scoped.mjs':'405f05871f6d20c915bfc1177a8cfcc7137968cd',
  'scripts/verify-web-provider-partition.mjs':'cef9b9d6c6703fddf75c3239735a65fa1c1a4eec',
  'tooling/backoffice-deploy/package-lock.json':'955278f54da109f5493249110961436c615bf631',
