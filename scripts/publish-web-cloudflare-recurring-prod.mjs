@@ -9,7 +9,7 @@ import { prodObserveClient, reportLedger, DB as OBSERVED_DB } from './observe-we
 import { inspectRecurringStage } from './prepare-web-prod-current-master-repro.mjs';
 import { releasePartitionFromFullStage } from './verify-web-provider-partition.mjs';
 import { verifyRecurringCfProdAuthority } from './verify-web-cloudflare-recurring-prod-authority.mjs';
-import { promoteRecurringProdVersion, recurringProdMessage, exactSingleVersion, sequenceRecurringCloudflareProd } from './web-cloudflare-recurring-prod.mjs';
+import { promoteRecurringProdVersion, recurringProdMessage, exactSingleVersion, sequenceRecurringCloudflareProd, credentialedAppConfig } from './web-cloudflare-recurring-prod.mjs';
 
 const API_BASE='https://api.roteiva.com';
 const DB=OBSERVED_DB;
@@ -87,7 +87,9 @@ async function run(){
  };
  phase='sealed production payload';
  await verifySealedStage(review.prod);
- const dst=verifyStagedProdConfig(json(join(stage,'api','wrangler.jsonc')),e);
+ const original=()=>json(join(stage,'api','wrangler.jsonc'));
+ const dst=verifyStagedProdConfig(original(),e);
+ const uploadConfig=credentialedAppConfig(original());
  const api=cloudflareRead(token);
  const owned=mkdtempSync(join(scratch,'web-prod-current-worker-only-'));
  let retainedDeployment;
@@ -101,6 +103,8 @@ async function run(){
   assert.ok(migrations.length>0&&migrations.every(n=>/^\d{4}_[a-zA-Z0-9_-]+\.sql$/.test(n)));
   const copied=['api/worker.js','api/wrangler.jsonc',...Object.keys(CONTROLS),...migrations.map(n=>'api/migrations/'+n)];
   for(const rel of copied)writeFileSync(join(owned,rel),regular(join(stage,rel)),{mode:0o600,flag:'wx'});
+  const configPath=join(workerDir,'wrangler-upload.json');
+  writeFileSync(configPath,JSON.stringify(uploadConfig)+'\n',{mode:0o600,flag:'wx'});
   symlinkSync(tooling,join(workerDir,'node_modules'),'dir');
   assertProdTools(owned);
   const billing=json(join(stage,'release-manifest.json')).billing;
@@ -136,13 +140,14 @@ async function run(){
    verifySealedStage:async expected=>{
     const result=await verifySealedStage(expected);
     for(const path of copied)assert.deepEqual(regular(join(owned,path)),regular(join(stage,path)));
+    assert.deepEqual(json(configPath),credentialedAppConfig(original()));
     return result;
    },
    readLedger,
    upload:async message=>{
     phase='exact version-only Worker upload';
     const out=join(owned,'wrangler-new-version.ndjson');
-    cli([wrangler,'versions','upload','worker.js','--name',APP,'--no-bundle','--env','prod','--config','wrangler.jsonc',
+    cli([wrangler,'versions','upload','worker.js','--name',APP,'--no-bundle','--env','prod','--config','wrangler-upload.json',
      '--message',message],workerDir,{...env,WRANGLER_OUTPUT_FILE_PATH:out});
     return readVersionUpload(out);
    },
