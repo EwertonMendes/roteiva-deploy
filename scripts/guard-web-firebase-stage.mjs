@@ -166,12 +166,12 @@ export async function readFirebaseHostingRelease({target,accessToken,request=fet
   assert.ok(typeof accessToken==='string' && accessToken.length>20 && !/\s/.test(accessToken),'Missing Hosting readback credential');
   const site='sites/'+lane.project;
   const project='projects/'+lane.project+'/';
-  const url=new URL('/v1beta1/'+site+'/channels/live','https://firebasehosting.googleapis.com');
+  const url=new URL('/v1beta1/'+project+site+'/channels/live','https://firebasehosting.googleapis.com');
   const result=await request(url,{method:'GET',redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+accessToken,
     Accept:'application/json'},signal:AbortSignal.timeout(15_000)});
   assert.ok(result.ok,'Firebase live Hosting release read failed (HTTP '+result.status+')');
   const channel=await result.json();
-  const nativeName=value=>typeof value==='string' && value.startsWith(project) ? value.slice(project.length) : value;
+  const nativeName=value=>typeof value==='string' && value.startsWith(project) ? value.slice(project.length) : undefined;
   const allowedHosts=target==='dev'?[lane.hosting]:[lane.hosting,'https://roteiva-web-prod.web.app'];
   assert.equal(nativeName(channel.name),site+'/channels/live','Unexpected canonical Hosting channel');
   assert.ok(allowedHosts.includes(channel.url),'Unexpected canonical Hosting project URL');
