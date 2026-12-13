@@ -31,7 +31,7 @@ test('offline container mounts only candidate and isolated cache; no inherited s
 test('bootstrap has only metadata and scripts disabled; reject root or invalid mounts',()=>{
   const settings={kind:'bootstrap',cache:'/tmp/isolated-check/cache',data:'/tmp/isolated-check/metadata',uid:1001,gid:1001};
   const args=dockerArgs(settings);
-  assert.match(args.at(-1),/pnpm fetch --ignore-scripts/);
+  assert.match(args.at(-1),/pnpm install --frozen-lockfile --ignore-scripts/);
   assert.match(args.at(-1),/npm ci --prefix api --ignore-scripts/);
   assert.doesNotMatch(args.join(' '),/\/source|github\.com|AIza|do-not-/);
   for(const x of [{uid:0},{data:'/tmp/dependent,target=inject'},{env:pure}])
@@ -143,4 +143,18 @@ test('offline preparation reports only trusted bounded phase codes and suppresse
   const flags=dockerArgs({kind:'compile',cache:'/tmp/test/cache',data:'/tmp/test/source',uid:1001,gid:1001,env:pure});
   assert.match(flags.at(-1),/phase 33 pnpm build/);
   assert.match(flags.at(-1),/\/tmp\/roteiva-stage\.log 2>&1/);
+});
+
+test('only scoped XDG caches persist between metadata bootstrap and offline build',()=>{
+  const common={cache:'/tmp/test/cache',uid:1001,gid:1001};
+  const boot=dockerArgs({...common,kind:'bootstrap',data:'/tmp/test/metadata'});
+  const offline=dockerArgs({...common,kind:'compile',data:'/tmp/test/source',env:pure});
+  for(const args of [boot,offline]){
+    assert.ok(args.includes('HOME=/tmp'));
+    assert.ok(args.includes('XDG_CACHE_HOME=/cache/xdg-cache'));
+    assert.ok(args.includes('XDG_DATA_HOME=/cache/xdg-data'));
+  }
+  assert.match(offline.at(-1),/pnpm install --frozen-lockfile --offline/);
+  assert.equal(isolateDiagnostic(42),'isolated pnpm cached registry metadata');
+  assert.equal(isolateDiagnostic(44),'isolated pnpm package integrity');
 });
