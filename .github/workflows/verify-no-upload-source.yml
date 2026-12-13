@@ -1,0 +1,51 @@
+name: DEV no-upload source verification (dry run)
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Exact tested current private Web master SHA
+        required: true
+        type: string
+      rehearsal_run_id:
+        description: Successful private DEV no-upload rehearsal run ID
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      vars.ROTEIVA_NO_UPLOAD_CONTROLLER_DRY_ENABLED == 'true' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' &&
+      github.repository_id == '1469367994' && github.actor_id == '33728924' &&
+      github.triggering_actor == 'EwertonMendes'
+    environment: source-read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      source_sha: ${{ steps.verify.outputs.source_sha }}
+      core_sha256: ${{ steps.verify.outputs.core_sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Verify the read-only verifier
+        run: node --test scripts/verify-no-upload-source.test.mjs
+      - name: Check exact private release CI and write dry receipt
+        id: verify
+        shell: bash
+        env:
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          RELEASE_SHA: ${{ inputs.sha }}
+          REHEARSAL_RUN_ID: ${{ inputs.rehearsal_run_id }}
+        run: |
+          set -euo pipefail
+          receipt="$(node scripts/verify-no-upload-source.mjs)"
+          source_sha="$(jq -er --arg sha "$RELEASE_SHA" '.SHA | select(. == $sha)' <<<"$receipt")"
+          core_sha256="$(jq -er '.coreSha256 | select(test("^[a-f0-9]{64}$"))' <<<"$receipt")"
+          printf 'source_sha=%s\ncore_sha256=%s\n' "$source_sha" "$core_sha256" >> "$GITHUB_OUTPUT"
+          printf 'Verified DEV rehearsal only (not deployed). SHA: %s, digest: %s\n' "$source_sha" "$core_sha256" >> "$GITHUB_STEP_SUMMARY"
