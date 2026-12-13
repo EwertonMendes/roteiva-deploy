@@ -3,6 +3,7 @@ run-name: >-
   ${{ github.event_name == 'pull_request' && 'Controller' || github.event_name == 'schedule' && 'DEV' || inputs.target == 'production' && 'PROD' || 'DEV' }} |
   ${{ github.event_name == 'pull_request' && format('Validate release policies (PR #{0})', github.event.pull_request.number) ||
       (github.event_name == 'schedule' || inputs.operation == 'auto-dev') && 'Check and deploy ready release' ||
+      (inputs.operation == 'direct-firebase-infra' && inputs.direct_firebase_phase == 'verify-infra') && format('Plan Firebase Firestore {0} (no writes)', inputs.target == 'development' && 'dev' || 'prod') ||
       inputs.operation == 'verify' && 'Verify Firebase deploy permissions' ||
       inputs.operation == 'verify-direct-dev-identity' && 'Verify existing identity for direct Firebase DEV' ||
       inputs.operation == 'observe-direct-dev-hosting' && 'Observe exact Firebase DEV Hosting' ||
@@ -34,14 +35,14 @@ on:
         type: choice
         required: true
         default: verify
-        options: [verify, release, auto-dev, preview, fast-dev, site, observability, qa-infra, verify-direct-dev-identity, direct-firebase-dev, observe-direct-dev-hosting, direct-firebase-prod, verify-direct-prod-readiness, direct-firebase-dev-scoped]
+        options: [verify, release, auto-dev, preview, fast-dev, site, observability, qa-infra, verify-direct-dev-identity, direct-firebase-dev, observe-direct-dev-hosting, direct-firebase-prod, verify-direct-prod-readiness, direct-firebase-dev-scoped, direct-firebase-infra]
       dev_hosting_publish_run_id:
         description: Known exact successful Firebase DEV Hosting run (observation only).
         type: string
       direct_firebase_phase:
         description: Approved direct Firebase phase. This production pilot accepts publish-hosting only.
         type: choice
-        options: [none, prepare-index, publish-rules, publish-hosting]
+        options: [none, prepare-index, publish-rules, publish-hosting, verify-infra]
         default: none
       direct_rehearsal_run_id:
         description: Successful exact private DEV rehearsal (pilot) or controller DEV master partition proof (scoped).
@@ -137,6 +138,80 @@ jobs:
         with:
           persist-credentials: false
       - run: node --test scripts/*.test.mjs
+  direct-firebase-infra:
+    name: Plan or apply only reviewed Firebase Firestore infrastructure
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.ref == 'refs/heads/master' && github.actor_id == '33728924' &&
+      github.triggering_actor == 'EwertonMendes' &&
+      inputs.operation == 'direct-firebase-infra' &&
+      (inputs.target == 'development' || inputs.target == 'production') &&
+      ((inputs.direct_firebase_phase == 'verify-infra' && vars.ROTEIVA_FIRESTORE_INFRA_PLAN_ENABLED == 'true' &&
+        inputs.confirmation == '' && inputs.direct_rehearsal_run_id == '' && inputs.dev_accept_run_id == '') ||
+       ((inputs.direct_firebase_phase == 'prepare-index' || inputs.direct_firebase_phase == 'publish-rules') &&
+        vars.ROTEIVA_FIRESTORE_INFRA_APPLY_ENABLED == 'true' && inputs.direct_rehearsal_run_id != '' &&
+        ((inputs.target == 'development' && inputs.confirmation == 'APLICAR FIRESTORE ROTEIVA DEV' && inputs.dev_accept_run_id == '') ||
+         (inputs.target == 'production' && inputs.confirmation == 'APLICAR FIRESTORE ROTEIVA PROD' && inputs.dev_accept_run_id != '')))) &&
+      inputs.pr_number == '' && inputs.package_run_id == '' && inputs.direct_worker_run_id == '' &&
+      inputs.scoped_dev_worker_observation_run_id == '' && inputs.prod_worker_run_id == '' && inputs.prod_worker_observer_run_id == '' &&
+      !inputs.worker_only && !inputs.firestore_only && !inputs.frontend_only && !inputs.domain_cutover &&
+      !inputs.mcp_activate && !inputs.mcp_stage && !inputs.billing_schema && inputs.mcp_retention == 'preserve'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: firebase-${{ inputs.target }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      INFRA_LANE: ${{ inputs.target == 'development' && 'dev' || 'prod' }}
+      INFRA_PHASE: ${{ inputs.direct_firebase_phase }}
+      INFRA_SOURCE_SHA: ${{ inputs.sha }}
+      INFRA_SOURCE_CI: ${{ inputs.scoped_source_ci_run_id }}
+      INFRA_PLAN_RUN: ${{ inputs.direct_rehearsal_run_id }}
+      INFRA_DEV_PROOF_RUN: ${{ inputs.dev_accept_run_id }}
+      INFRA_CONFIRMATION: ${{ inputs.confirmation }}
+      FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+      FIREBASE_DEPLOY_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Verify exact owner CI and independent infra plan before WIF
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+        run: node scripts/run-web-firebase-scoped-infra.mjs preflight
+      - name: Install only trusted Firebase CLI before a rules write
+        if: inputs.direct_firebase_phase == 'publish-rules'
+        working-directory: tooling/firebase-deploy
+        run: npm ci --ignore-scripts --no-audit --no-fund --registry https://registry.npmjs.org
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: firestore-infra-auth
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.FIREBASE_PROJECT_ID }}
+          token_format: access_token
+          access_token_lifetime: 600s
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+          create_credentials_file: ${{ inputs.direct_firebase_phase == 'publish-rules' }}
+          export_environment_variables: ${{ inputs.direct_firebase_phase == 'publish-rules' }}
+      - name: Verify existing scoped Firebase identity without changing grants
+        env:
+          TARGET: ${{ inputs.target }}
+          ACCESS_TOKEN: ${{ steps.firestore-infra-auth.outputs.access_token }}
+        run: node scripts/verify-direct-firebase-identity.mjs
+      - name: Verify or apply reviewed Firestore rules and additive indexes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          ACCESS_TOKEN: ${{ steps.firestore-infra-auth.outputs.access_token }}
+        run: node scripts/run-web-firebase-scoped-infra.mjs
+
   direct-firebase-dev-scoped:
     name: Publish Firebase-only DEV Hosting from reviewed current master
     if: >-
