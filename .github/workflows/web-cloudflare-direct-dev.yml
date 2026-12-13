@@ -55,11 +55,7 @@ jobs:
           RELEASE_TARGET: dev
           RELEASE_SHA: ${{ inputs.sha }}
           REHEARSAL_RUN_ID: ${{ inputs.rehearsal_run_id }}
-          DEV_FIREBASE_KEY: ${{ vars.FIREBASE_DEV_WEB_API_KEY }}
-          PRODUCTION_BILLING_ENABLED: ${{ vars.PRODUCTION_BILLING_ENABLED }}
-          PRODUCTION_BILLING_CHECKOUT_ENABLED: ${{ vars.PRODUCTION_BILLING_CHECKOUT_ENABLED }}
-          PRODUCTION_BILLING_PIX_ENABLED: ${{ vars.PRODUCTION_BILLING_PIX_ENABLED }}
-          PRODUCTION_BILLING_PUBLIC_ROLLOUT_ENABLED: ${{ vars.PRODUCTION_BILLING_PUBLIC_ROLLOUT_ENABLED }}
+          ROTEIVA_WEB_PUBLIC_BUILD_CONFIG: ${{ secrets.ROTEIVA_WEB_PUBLIC_BUILD_CONFIG }}
         run: node scripts/prepare-web-dev-direct.mjs
       - name: Guard, publish and verify the approved DEV Worker from host-sealed bytes
         if: inputs.operation == 'publish'
