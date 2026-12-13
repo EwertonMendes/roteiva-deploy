@@ -63,7 +63,7 @@ test('whole manifest hash and provider aggregate are distinct contracts',()=>{
 });
 test('matches actual reviewed PROD scope to fresh matching receipts; rejects substitution',()=>{
  const context={sourceSha,head,ciRunId:'100',reproRunId:'102',partition,
-   dev:{completed:100,receipt:{...run,target:'dev',devPartitionRoot:h,workerVersion,hostingRelease:'96',hostingVersion:'a'.repeat(16),hostingDigest:h}},
+   dev:{completed:100,receipt:{...run,target:'dev',devPartitionRoot:h,workerVersion,hostingRelease:'1797189281146000',hostingVersion:'a'.repeat(16),hostingDigest:h}},
    writer:{completed:200,runId:'103',receipt:prod},
    observer:{completed:300,receipt:{...prod,writerRunId:'103',ledgerDigest:h}},now:400};
  assert.equal(bindRecurringFirebaseProd(context).prodFirebaseScope,h);

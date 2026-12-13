@@ -97,7 +97,7 @@ export function bindRecurringFirebaseProd({sourceSha,head,ciRunId,reproRunId,par
   exact(o,'schema controllerSha sourceSha sourceCiRunId target reproRunId partitionRoot aggregateCore writerRunId workerVersion ledgerDigest');
   exactRelease(dv,'dev'); exactRelease(w,'prod'); exactRelease(o,'prod');
   const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-  assert.match(dv.workerVersion,uuid); assert.match(dv.hostingRelease,id);
+  assert.match(dv.workerVersion,uuid); assert.match(dv.hostingRelease,/^[1-9][0-9]{15}$/);
   assert.match(dv.hostingVersion,/^[a-f0-9]{16}$/); assert.match(dv.hostingDigest,hex); assert.match(dv.devPartitionRoot,hex);
   for(const marker of [w,o]){
     assert.equal(marker.reproRunId,String(reproRunId));
