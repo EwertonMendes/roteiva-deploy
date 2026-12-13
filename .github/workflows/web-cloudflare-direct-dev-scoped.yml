@@ -1,0 +1,102 @@
+name: Web scoped Cloudflare DEV from exact owner-reviewed master
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        required: true
+        type: string
+      source_ci_run:
+        required: true
+        type: string
+      master_partition_run:
+        required: true
+        type: string
+      previous_worker_version:
+        description: The canonical active DEV Worker version to preserve for rollback
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: firebase-release-identity-development
+  queue: max
+jobs:
+  verify:
+    name: Verify canonical master DEV admission without provider credentials
+    if: >-
+      vars.ROTEIVA_WEB_DEV_SCOPED_CLOUDFLARE_ENABLED == 'true' &&
+      github.repository_id == '1469367994' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master' && github.actor_id == '33728924' &&
+      github.triggering_actor == 'EwertonMendes'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    environment: source-read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Prove exact same-repo owner master and separate isolated partition receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          RELEASE_TARGET: dev
+          RELEASE_SHA: ${{ inputs.sha }}
+          SOURCE_CI_RUN: ${{ inputs.source_ci_run }}
+          PARTITION_RUN: ${{ inputs.master_partition_run }}
+          PREVIOUS_WORKER_VERSION: ${{ inputs.previous_worker_version }}
+        run: node scripts/publish-web-cloudflare-dev-scoped.mjs verify-only
+  publish:
+    name: Publish exact Cloudflare-only DEV scope from reviewed current master
+    if: >-
+      needs.verify.result == 'success' && vars.ROTEIVA_WEB_DEV_SCOPED_CLOUDFLARE_ENABLED == 'true' &&
+      github.repository_id == '1469367994' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master' && github.actor_id == '33728924' &&
+      github.triggering_actor == 'EwertonMendes'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    environment: cloudflare-development
+    timeout-minutes: 18
+    env:
+      RELEASE_TARGET: dev
+      RELEASE_SHA: ${{ inputs.sha }}
+      SOURCE_CI_RUN: ${{ inputs.source_ci_run }}
+      PARTITION_RUN: ${{ inputs.master_partition_run }}
+      PREVIOUS_WORKER_VERSION: ${{ inputs.previous_worker_version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Test admission and provider safety invariants
+        run: node --test scripts/web-cloudflare-dev-scoped.test.mjs
+      - name: Compile only Cloudflare-managed DEV files without Cloudflare authority
+        id: scoped
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+        run: node scripts/prepare-web-dev-cloudflare-scope.mjs
+      - name: Install exact controller Wrangler tools, without source lifecycle hooks
+        run: npm ci --prefix tooling/backoffice-deploy --ignore-scripts --no-audit --no-fund
+      - name: Verify sealed scope, exact current DEV infrastructure and canonical live application version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          STAGE: ${{ steps.scoped.outputs.stage_path }}
+          BUILT_PARTITION_ROOT: ${{ steps.scoped.outputs.partition_root }}
+        run: node scripts/publish-web-cloudflare-dev-scoped.mjs
