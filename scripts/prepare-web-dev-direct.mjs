@@ -39,6 +39,25 @@ export function publicBuildEnv(config) {
   return result;
 }
 
+export async function readPublicBuildConfig(api, maskedFallback='') {
+  const allowed={ DEV_FIREBASE_KEY:'FIREBASE_DEV_WEB_API_KEY', ...Object.fromEntries(BILLING.map(key=>[key,key])) };
+  if(maskedFallback){
+    const configured=JSON.parse(maskedFallback);
+    assert.deepEqual(Object.keys(configured).sort(),Object.keys(allowed).sort(),
+      'Masked Web config must contain only the agreed public build keys');
+    publicBuildEnv(configured);
+    return configured;
+  }
+  const pairs=await Promise.all(Object.entries(allowed).map(async ([key,name])=>{
+    const variable=await api('/actions/variables/'+name);
+    assert.ok(variable.name===name&&typeof variable.value==='string','Unexpected source build variable response');
+    return [key,variable.value];
+  }));
+  const config=Object.fromEntries(pairs);
+  publicBuildEnv(config);
+  return config;
+}
+
 export function dockerArgs({ kind, cache, data, env={}, uid, gid }) {
   assert.ok(['bootstrap','compile'].includes(kind));
   assert.ok(Number.isSafeInteger(uid)&&uid>0&&Number.isSafeInteger(gid)&&gid>0,'Non-root runner required');
@@ -118,18 +137,20 @@ async function run(){
   const {RUNNER_TEMP, SOURCE_READ_TOKEN, RELEASE_TARGET, RELEASE_SHA, REHEARSAL_RUN_ID}=process.env;
   assert.ok(RUNNER_TEMP&&SOURCE_READ_TOKEN&&process.getuid()>0&&process.getgid()>0,'Missing trusted build host prerequisites');
   assert.equal(RELEASE_TARGET,'dev'); assert.equal(RELEASE_SHA,PILOT.sha); assert.equal(REHEARSAL_RUN_ID,PILOT.run);
-  const config=Object.fromEntries(['DEV_FIREBASE_KEY',...BILLING].map(key=>[key,process.env[key]]));
-  publicBuildEnv(config);
   const api=async path=>{
     const response=await fetch('https://api.github.com/repos/'+SOURCE+path,{
       redirect:'error',signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+SOURCE_READ_TOKEN,
         Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}});
+    if(!response.ok && path.startsWith('/actions/variables/')){
+      throw new Error('Source public build metadata read denied (HTTP '+response.status+').');
+    }
     assert.ok(response.ok,'Private Web provenance check failed');
     return response.json();
   };
   const dry=await verifyNoUploadDryReceipt({api,jobLogs:id=>capturePrivateComparisonLog({id,token:SOURCE_READ_TOKEN}),
     requestedSha:RELEASE_SHA,rehearsalRunId:REHEARSAL_RUN_ID});
   assert.equal(dry.coreSha256,PILOT.core);
+  const config=await readPublicBuildConfig(api,process.env.ROTEIVA_WEB_PUBLIC_BUILD_CONFIG);
   const temp=mkdtempSync(join(realpathSync(RUNNER_TEMP),'web-direct-dev-'));
   const clone=join(temp,'clone'), source=join(temp,'source'), metadata=join(temp,'metadata'), cache=join(temp,'cache');
   for(const path of [clone,source,metadata,cache]) mkdirSync(path,{mode:0o700});
@@ -190,6 +211,7 @@ async function run(){
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(error=>{
   // assert.deepEqual on filesystem metadata may expose private staged paths. Emit only bounded contextual error.
   const message=typeof error.message==='string'&&/^Private Web [a-zA-Z -]+ failed; command output suppressed$/.test(error.message)
+    || /^Source public build metadata read denied \(HTTP \d{3}\)\.$/.test(error.message)
     ? error.message : 'Protected Web preparation failed; no publication prerequisites were emitted.';
   console.error(message);
   process.exitCode=1;
