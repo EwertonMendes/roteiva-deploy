@@ -63,6 +63,10 @@ test('every phase requires same controller protected Worker evidence and rehash 
   assert.match(direct,/test "\$convergence" = 2/);
   const host=direct.slice(p('name: Publish only the canonical DEV Hosting site'));
   assert.ok(host.indexOf('prepare-web-firebase-indexes.mjs verify-all')<host.indexOf('--only hosting --project roteiva-web-dev'));
-  assert.ok(host.indexOf('guard-web-firebase-stage.mjs smoke')<host.indexOf('ROTEIVA_WEB_FIREBASE_DEV_V1'));
+    assert.ok(host.indexOf('prepare-hosting-copy')<host.indexOf('--only hosting --project roteiva-web-dev'));
+  assert.ok(host.indexOf('hosting-baseline')<host.indexOf('--only hosting --project roteiva-web-dev'));
+  assert.ok(host.lastIndexOf('verify-hosting-copy')>host.indexOf('--only hosting --project roteiva-web-dev'));
+  assert.ok(host.indexOf('hosting-postflight')<host.indexOf('ROTEIVA_WEB_FIREBASE_DEV_V1'));
+  assert.match(host,/--config "\$scratch\/firebase\.controller\.json"/);
   assert.doesNotMatch(direct,/npm install|actions\/upload-artifact|npx\s|firebase deploy.*--force/);
 });
