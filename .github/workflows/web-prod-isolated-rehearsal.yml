@@ -1,0 +1,53 @@
+name: Roteiva Web isolated PROD parity (no deploy)
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Exact reviewed current source SHA
+        type: string
+        required: true
+      rehearsal_run_id:
+        description: Successful credential-free exact-source PROD rehearsal
+        type: string
+        required: true
+      profile:
+        description: Compare reviewed default bytes or prepare active MCP candidate only
+        type: choice
+        options: [default-parity, active-mcp-candidate]
+        default: default-parity
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: web-direct-prod-offline-parity
+  cancel-in-progress: false
+jobs:
+  prepare:
+    name: Reproduce sealed Web PROD without deployment authority
+    if: >-
+      vars.ROTEIVA_WEB_PROD_PREPARE_ONLY_ENABLED == 'true' &&
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.ref == 'refs/heads/master' && github.actor_id == '33728924' &&
+      github.triggering_actor == 'EwertonMendes' &&
+      inputs.sha == 'f4d1ba0882de987ff38a9bd79253f34e54638c5b' &&
+      inputs.rehearsal_run_id == '49130865017'
+    runs-on: ubuntu-latest
+    environment: source-read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Verify reviewed PROD source and build a non-deployable isolated payload
+        env:
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          ROTEIVA_WEB_PUBLIC_BUILD_CONFIG: ${{ secrets.ROTEIVA_WEB_PUBLIC_BUILD_CONFIG_PROD_PREPARE_ONLY }}
+          RELEASE_TARGET: prod
+          RELEASE_SHA: ${{ inputs.sha }}
+          RELEASE_PROFILE: ${{ inputs.profile }}
+          REHEARSAL_RUN_ID: ${{ inputs.rehearsal_run_id }}
+        run: node scripts/prepare-web-prod-direct.mjs
