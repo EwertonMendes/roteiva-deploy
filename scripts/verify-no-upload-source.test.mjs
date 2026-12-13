@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readDigest, verifyNoUploadDryReceipt } from './verify-no-upload-source.mjs';
+import { capturePrivateComparisonLog, readDigest, verifyNoUploadDryReceipt } from './verify-no-upload-source.mjs';
 
 const sha='a'.repeat(40), core='b'.repeat(64), runId='971';
 function fixture() {
@@ -82,4 +82,18 @@ test('rejects a SHA substitution in the log and an independently fabricated qual
   assert.throws(()=>readDigest('ROTEIVA_NO_UPLOAD_DRY_V1 dev '+'f'.repeat(40)+' '+core, sha), /envelope/);
   f.baseline.name='apparent quality success';
   await assert.rejects(()=>verifyNoUploadDryReceipt(f.options),/Missing trusted source job/);
+});
+
+test('captures ANSI-bearing job logs without terminal output and parses only the bound marker', () => {
+  const escape = '\u001b';
+  const envelope = 'ROTEIVA_NO_UPLOAD_DRY_V1 dev ' + sha + ' ' + core;
+  const logs = capturePrivateComparisonLog({ id: 42, token: 'fixture-not-a-credential', capture: (cmd, args, opts) => {
+    assert.equal(cmd, 'gh');
+    assert.deepEqual(args, ['api', '--allow-escape-sequences', '/repos/EwertonMendes/roteiva-web/actions/jobs/42/logs']);
+    assert.deepEqual(opts.stdio, ['ignore', 'pipe', 'pipe']);
+    assert.equal(opts.maxBuffer, 16 * 1024 * 1024);
+    return { status: 0, stdout: escape + '[31mcolored irrelevant output' + escape + '[0m\n' + envelope };
+  }});
+  assert.equal(readDigest(logs, sha), core);
+  assert.throws(() => readDigest(envelope + escape + '[0m', sha), /envelope/);
 });
