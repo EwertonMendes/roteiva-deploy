@@ -180,6 +180,7 @@ jobs:
           for wait_seconds in 0 3 6 12; do
             sleep "$wait_seconds"
             if node scripts/guard-web-firebase-stage.mjs smoke "$STAGE" "$receipt"; then
+              node --input-type=module -e 'import {readFileSync} from "node:fs"; const r=JSON.parse(readFileSync(process.argv[1],"utf8")); console.log("ROTEIVA_WEB_FIREBASE_DEV_V1",r.sourceSha,r.core,r.firebaseDigest);' "$receipt"
               exit 0
             fi
           done
