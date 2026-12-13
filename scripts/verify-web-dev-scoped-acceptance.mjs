@@ -12,7 +12,7 @@ const writer={file:'firebase-release.yml',job:'Publish Firebase-only DEV Hosting
  step:'Publish only canonical Firebase DEV Hosting with exact independent Worker evidence',marker:'ROTEIVA_WEB_FIREBASE_SCOPED_DEV_V1'};
 const observer={file:writer.file,job:'Observe scoped Firebase DEV Hosting (no writes)',
  step:'Read canonical scoped Firebase DEV Hosting, application and Storybook',marker:'ROTEIVA_WEB_FIREBASE_SCOPED_DEV_OBSERVED_V1'};
-const cap=/^[1-9][0-9]{0,14}$/, sha=/^[a-f0-9]{40}$/, hash=/^[a-f0-9]{64}$/, version=/^[a-f0-9]{16}$/;
+const cap=/^[1-9][0-9]{0,14}$/, sha=/^[a-f0-9]{40}$/, hash=/^[a-f0-9]{64}$/, version=/^[a-f0-9]{16}$/, hostingReleaseId=/^[1-9][0-9]{15}$/;
 const historical=Object.freeze({runId:'49151612516',head:'1b099924f84cd56a96e231f39f3d2ff6d73e9907',
  source:'b99eb31fd1a74aa649dfe5d4586422cd7a2ea58d',ci:'49148743738',job:151199547892,blob:'3cd02f23abbf29ca584061dd56407cb3d369fb04',
  root:'b2eba19c1f339bc9a48ae82b4a3c14e1949346c01d56e5d3224ef8818708dabc',core:'c32caf1440e5af30b6db1f4718d23c99030dd524443ee9819dd0e439e907e802',
@@ -56,8 +56,8 @@ export async function verifiedScopedFirebaseDevWriter({api,logs,controllerSha,so
  const base=await checked({api,logs,runId:firebaseRun,head:archived?historical.head:controllerSha,contract:writer,
   blob:archived?historical.blob:undefined,jobId:archived?historical.job:undefined});
  const [source,root,hostingDigest,releaseId,versionId,previousRelease,previousVersion,...rest]=base.payload.split(' ');
- assert.ok(rest.length===0&&source===sourceSha&&root===cf.partitionRoot&&hash.test(hostingDigest)&&cap.test(releaseId)&&
-  cap.test(previousRelease)&&version.test(versionId)&&version.test(previousVersion)&&releaseId!==previousRelease&&versionId!==previousVersion);
+ assert.ok(rest.length===0&&source===sourceSha&&root===cf.partitionRoot&&hash.test(hostingDigest)&&hostingReleaseId.test(releaseId)&&
+  hostingReleaseId.test(previousRelease)&&version.test(versionId)&&version.test(previousVersion)&&releaseId!==previousRelease&&versionId!==previousVersion);
  if(archived)assert.deepEqual([hostingDigest,releaseId,versionId,previousRelease,previousVersion],historical.fields);
  return {source,root,core:cf.aggregateCore,runId:firebaseRun,hostingDigest,releaseId,versionId,completed:base.completed};
 }
@@ -76,7 +76,7 @@ export async function verifyScopedDevAcceptanceReceipt({api,logs,controllerSha,s
  const receipt=JSON.parse(payload);
  assert.deepEqual(Object.keys(receipt).sort(),'schema controllerSha sourceSha sourceCiRunId target devPartitionRoot workerVersion hostingRelease hostingVersion hostingDigest'.split(' ').sort());
  assert.deepEqual([receipt.schema,receipt.controllerSha,receipt.sourceSha,receipt.sourceCiRunId,receipt.target],[1,controllerSha,sourceSha,ciRunId,'dev']);
- assert.ok(hash.test(receipt.devPartitionRoot)&&hash.test(receipt.hostingDigest)&&cap.test(receipt.hostingRelease)&&version.test(receipt.hostingVersion)&&
+ assert.ok(hash.test(receipt.devPartitionRoot)&&hash.test(receipt.hostingDigest)&&hostingReleaseId.test(receipt.hostingRelease)&&version.test(receipt.hostingVersion)&&
   /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(receipt.workerVersion));
  return {receipt,completed};
 }
@@ -121,7 +121,7 @@ async function main(mode){
   const fields=(e.OBSERVED_PAYLOAD??'').split(' ');
   const [source,root,core,runId,releaseId,versionId,hostingDigest]=fields;
   assert.ok(fields.length===7&&sha.test(source)&&hash.test(root)&&hash.test(core)&&cap.test(runId)&&
-    cap.test(releaseId)&&version.test(versionId)&&hash.test(hostingDigest));
+    hostingReleaseId.test(releaseId)&&version.test(versionId)&&hash.test(hostingDigest));
   const current=client(repo,e.GH_TOKEN);
   const exact=async()=>assert.equal((await current('/git/ref/heads/master')).object?.sha,e.GITHUB_SHA);
   await exact();
