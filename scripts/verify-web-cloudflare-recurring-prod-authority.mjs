@@ -8,6 +8,7 @@ import { verifyProdReproAdmission } from './verify-web-prod-repro-admission.mjs'
 const controller='EwertonMendes/roteiva-deploy', source='EwertonMendes/roteiva-web';
 const writer='.github/workflows/web-cloudflare-current-master-prod.yml';
 const acceptance='.github/workflows/web-dev-scoped-acceptance.yml';
+const acceptanceBlob='82542ef635767ef35b19a3a361596642e43c24dc';
 const reproBlob='11e9a48eccc5eb9c6ec533bee0634fb298963ba1';
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const sha=/^[a-f0-9]{40}$/;
@@ -62,8 +63,8 @@ export async function verifyRecurringCfProdAuthority(e=process.env){
  // before this lane can run. Missing producer policy does not have a fallback.
  const {checkedRecurringProof,reproContract,verifyRecurringProdReproReceipt}=await import('./verify-web-firebase-recurring-prod.mjs');
  const {verifyScopedDevAcceptanceReceipt}=await import('./verify-web-dev-scoped-acceptance.mjs');
- const reviewedWorkflow=pinLocal(acceptance);
- assert.equal((await api('/contents/'+acceptance+'?ref='+head)).sha,reviewedWorkflow);
+ assert.equal(pinLocal(acceptance),acceptanceBlob);
+ assert.equal((await api('/contents/'+acceptance+'?ref='+head)).sha,acceptanceBlob);
  const admission=await verifyProdReproAdmission({api,sourceApi,logs:readLogs,controllerSha:head,sourceSha,
   sourceCiRunId:e.SOURCE_CI_RUN_ID,sourceCiAttempt:e.SOURCE_CI_ATTEMPT,admissionRunId:e.ADMISSION_RUN_ID});
  const proof=await checkedRecurringProof({api,logs:readLogs,runId:e.REPRO_RUN_ID,head,pin:{...reproContract,blob:reproBlob}});
@@ -71,7 +72,7 @@ export async function verifyRecurringCfProdAuthority(e=process.env){
  const partition=verifyRecurringProdReproReceipt(prod,{head,sourceSha,sourceCiRunId:admission.sourceCiRunId,
   sourceCiJob:admission.sourceCiJob,admissionRunId:admission.controllerRunId,admissionJob:admission.admissionJob,admissionDigest:admission.digest});
  const observedDev=await verifyScopedDevAcceptanceReceipt({api,logs:readLogs,controllerSha:head,sourceSha,
-  ciRunId:admission.sourceCiRunId,acceptRunId:e.DEV_ACCEPT_RUN_ID,workflowBlob:reviewedWorkflow});
+  ciRunId:admission.sourceCiRunId,acceptRunId:e.DEV_ACCEPT_RUN_ID,workflowBlob:acceptanceBlob});
  await current();
  const dev=observedDev.receipt;
  assert.ok(dev&&Number.isFinite(observedDev.completed));
