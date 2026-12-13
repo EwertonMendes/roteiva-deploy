@@ -1,0 +1,62 @@
+name: Authenticated Roteiva Web DEV acceptance (no deploy)
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        type: string
+        required: true
+      cloudflare_publish_run:
+        type: string
+        required: true
+      firebase_hosting_publish_run:
+        type: string
+        required: true
+      cloudflare_live_readback_run:
+        type: string
+        required: true
+      firebase_live_readback_run:
+        type: string
+        required: true
+      confirmation:
+        description: Type ACEITO ESTA VERSAO ROTEIVA WEB DEV after reviewing the full DEV test results
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: firebase-release-identity-development
+  queue: max
+jobs:
+  accept:
+    name: Authenticated Web DEV acceptance
+    if: >-
+      vars.ROTEIVA_WEB_DEV_ACCEPTANCE_ENABLED == 'true' &&
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.ref == 'refs/heads/master' && github.actor_id == '33728924' &&
+      github.triggering_actor == 'EwertonMendes' &&
+      inputs.confirmation == 'ACEITO ESTA VERSAO ROTEIVA WEB DEV'
+    runs-on: ubuntu-latest
+    environment: source-read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Verify the acceptance proof validator
+        run: node --test scripts/verify-web-dev-acceptance.test.mjs
+      - name: Record owner acceptance only after the live exact Worker and Hosting checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          RELEASE_SHA: ${{ inputs.sha }}
+          WORKER_RUN: ${{ inputs.cloudflare_publish_run }}
+          FIREBASE_RUN: ${{ inputs.firebase_hosting_publish_run }}
+          WORKER_READ_RUN: ${{ inputs.cloudflare_live_readback_run }}
+          FIREBASE_READ_RUN: ${{ inputs.firebase_live_readback_run }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: node scripts/verify-web-dev-acceptance.mjs
