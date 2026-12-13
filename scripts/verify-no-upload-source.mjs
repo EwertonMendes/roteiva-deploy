@@ -13,15 +13,18 @@ const WORKFLOW_BLOB = '957153d63d0794bef6274dcd909641992a54cd93';
 const SHA = /^[0-9a-f]{40}$/;
 const RUN_ID = /^[1-9][0-9]{0,14}$/;
 
-export function readDigest(logs, requestedSha) {
+const validTarget = target => target === 'dev' || target === 'prod';
+
+export function readDigest(logs, requestedSha, target = 'dev') {
+  assert.ok(validTarget(target), 'Invalid rehearsal target');
   assert.ok(typeof logs === 'string' && Buffer.byteLength(logs) <= 16 * 1024 * 1024,
     'Unavailable or oversized verification job log');
   const markers = logs.replace(/\r\n?/g, '\n').split('\n').filter(line =>
     /^(?:\d{4}-\d{2}-\d{2}T[\d:.]+Z )?ROTEIVA_NO_UPLOAD_DRY_V1 /.test(line));
-  assert.equal(markers.length, 1, 'Expected exactly one DEV core digest marker');
-  const match = /^(?:\d{4}-\d{2}-\d{2}T[\d:.]+Z )?ROTEIVA_NO_UPLOAD_DRY_V1 dev ([0-9a-f]{40}) ([0-9a-f]{64})$/.exec(markers[0]);
-  assert.ok(match && match[1] === requestedSha, 'Invalid DEV core digest envelope');
-  return match[2];
+  assert.equal(markers.length, 1, 'Expected exactly one core digest marker');
+  const match = /^(?:\d{4}-\d{2}-\d{2}T[\d:.]+Z )?ROTEIVA_NO_UPLOAD_DRY_V1 (dev|prod) ([0-9a-f]{40}) ([0-9a-f]{64})$/.exec(markers[0]);
+  assert.ok(match && match[1] === target && match[2] === requestedSha, 'Invalid core digest envelope');
+  return match[3];
 }
 
 async function verifyMergedPrivateMaster(api, sha) {
@@ -43,7 +46,8 @@ async function verifyMergedPrivateMaster(api, sha) {
     'The reusable source quality workflow requires independent review');
 }
 
-export async function verifyNoUploadDryReceipt({ api, jobLogs, requestedSha, rehearsalRunId }) {
+export async function verifyNoUploadDryReceipt({ api, jobLogs, requestedSha, rehearsalRunId, target = 'dev' }) {
+  assert.ok(validTarget(target), 'Invalid rehearsal target');
   assert.match(requestedSha, SHA, 'Supply the exact master SHA');
   assert.match(rehearsalRunId, RUN_ID, 'Supply the source rehearsal run ID');
   await verifyMergedPrivateMaster(api, requestedSha);
@@ -60,10 +64,10 @@ export async function verifyNoUploadDryReceipt({ api, jobLogs, requestedSha, reh
     run.repository?.id === SOURCE_ID && run.head_repository?.id === SOURCE_ID &&
     run.actor?.id === OWNER_ID && run.triggering_actor?.id === OWNER_ID &&
     run.head_branch === 'master' && run.head_sha === requestedSha &&
-    run.event === 'workflow_dispatch' && run.display_title === 'No-upload rehearsal (dev)' &&
+    run.event === 'workflow_dispatch' && run.display_title === 'No-upload rehearsal (' + target + ')' &&
     run.status === 'completed' && run.conclusion === 'success' &&
     Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0,
-  'Expected a successful owner-dispatched DEV rehearsal for exact master');
+  'Expected a successful owner-dispatched ' + target.toUpperCase() + ' rehearsal for exact master');
 
   const attempt = run.run_attempt;
   const result = await api(runPath + '/attempts/' + attempt + '/jobs?per_page=100');
@@ -94,13 +98,13 @@ export async function verifyNoUploadDryReceipt({ api, jobLogs, requestedSha, reh
   const artifacts = await api(runPath + '/artifacts?per_page=1');
   assert.equal(artifacts.total_count, 0, 'Rehearsal must not upload GitHub artifacts');
 
-  const coreSha256 = readDigest(await jobLogs(job.id), requestedSha);
+  const coreSha256 = readDigest(await jobLogs(job.id), requestedSha, target);
   const after = await api(runPath);
   assert.equal(after.run_attempt, attempt, 'Source rehearsal was re-run during verification');
   assert.equal(after.conclusion, 'success');
   const master = await api('/branches/master');
   assert.equal(master.commit?.sha, requestedSha, 'Source master changed during verification');
-  return { mode: 'dry-source-verification', target: 'dev', SHA: requestedSha, coreSha256,
+  return { mode: 'dry-source-verification', target, SHA: requestedSha, coreSha256,
     sourceQualityJob: baseline.id, rehearsalRun: run.id, rehearsalAttempt: attempt };
 }
 
@@ -132,7 +136,7 @@ async function run() {
   };
   const jobLogs = id => capturePrivateComparisonLog({ id, token });
   const result = await verifyNoUploadDryReceipt({ api, jobLogs, requestedSha: process.env.RELEASE_SHA,
-    rehearsalRunId: process.env.REHEARSAL_RUN_ID });
+    rehearsalRunId: process.env.REHEARSAL_RUN_ID, target: process.env.RELEASE_TARGET ?? 'dev' });
   console.log(JSON.stringify(result));
 }
 
