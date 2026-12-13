@@ -5,7 +5,7 @@ import {
   guardScopedFirebaseDevStage, prepareFirebaseHostingCopy, verifyFirebaseHostingCopy,
   readFirebaseHostingRelease, readFirebaseHostingBuildMarker, verifyFirebaseHosting
 } from './guard-web-firebase-stage.mjs';
-import { firebaseReadClient, observeFirebaseDev } from './read-firebase-dev-convergence.mjs';
+import { firebaseReadClient, observeFirebase } from './prepare-web-firebase-indexes.mjs';
 
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -14,15 +14,15 @@ export async function withVerifiedScopedFirebaseDevHosting({
   stage,runnerTemp,masterProof,ownerStorybook,accessToken,verifier,writeHosting,
   guard=guardScopedFirebaseDevStage, readRelease=readFirebaseHostingRelease,
   readMarker=readFirebaseHostingBuildMarker, verifyHttp=verifyFirebaseHosting,
-  readConvergence=observeFirebaseDev, prepareCopy=prepareFirebaseHostingCopy,
-  checkCopy=verifyFirebaseHostingCopy, pause=wait
+  readConvergence=observeFirebase, prepareCopy=prepareFirebaseHostingCopy,
+  checkCopy=verifyFirebaseHostingCopy, pause=wait, phase=()=>{},readRequest=fetch
 }){
   assert.equal(masterProof.admission.mode,'reviewed-master-dev');
   assert.ok(typeof verifier==='function'&&typeof writeHosting==='function');
   const requested=guard({stage,masterProof,ownerStorybook});
   const status=async()=>readConvergence({
-    desired:JSON.parse(readFileSync(join(stage,'firestore.indexes.json'),'utf8')),
-    expectedRulesSha256:requested.rulesDigest,request:firebaseReadClient(accessToken)
+    target:'dev',desired:JSON.parse(readFileSync(join(stage,'firestore.indexes.json'),'utf8')),
+    expectedRulesSha256:requested.rulesDigest,request:firebaseReadClient('dev',accessToken,readRequest)
   });
   const requireConvergence=async()=>{
     const state=await status();
@@ -36,9 +36,12 @@ export async function withVerifiedScopedFirebaseDevHosting({
     assert.match(proof.version??'',UUID);
     return proof;
   };
+  phase('Cloudflare proof recheck');
   const firstProof=await confirmWorker();
   assert.deepEqual(guard({stage,masterProof,ownerStorybook}),requested,'Firebase scoped stage changed');
+  phase('Firebase existing rules and indexes');
   await requireConvergence();
+  phase('Firebase Hosting baseline');
   const old=await readRelease({target:'dev',accessToken});
   const current=await readMarker('dev');
   const message='roteiva-web-dev '+requested.sourceSha+' '+requested.core+' '+requested.hostingDigest;
@@ -50,6 +53,7 @@ export async function withVerifiedScopedFirebaseDevHosting({
   }
   const scratch=mkdtempSync(join(runnerTemp,'web-firebase-hosting-'));
   try{
+    phase('Hosting scoped scratch verification');
     const copy={original:stage,scratch,runnerTemp,receipt:requested};
     prepareCopy(copy);
     checkCopy(copy);
@@ -57,7 +61,9 @@ export async function withVerifiedScopedFirebaseDevHosting({
     assert.deepEqual(guard({stage,masterProof,ownerStorybook}),requested,'Firebase scoped stage changed before publish');
     assert.deepEqual(await readRelease({target:'dev',accessToken}),old,'DEV rollback predecessor changed before publish');
     assert.equal(await readMarker('dev'),current,'DEV baseline source changed before publish');
+    phase('Firebase Hosting write');
     await writeHosting({scratch,message});
+    phase('Firebase Hosting app and Storybook readback');
     // Never repeat a provider write. Retry only public Hosting reads during propagation.
     checkCopy(copy);
     let last;
@@ -66,7 +72,9 @@ export async function withVerifiedScopedFirebaseDevHosting({
       try{await verifyHttp(requested);last=undefined;break;}catch(error){last=error;}
     }
     if(last)throw Error('Firebase DEV Hosting write outcome needs provider readback; do not retry publication');
+    phase('Firebase rules and indexes after Hosting');
     await requireConvergence();
+    phase('Firebase immutable release readback');
     const live=await readRelease({target:'dev',accessToken});
     assert.ok(live.releaseId!==old.releaseId&&live.versionId!==old.versionId&&live.type==='DEPLOY'&&live.message===message,
       'New immutable DEV Hosting release does not match checked bytes');
