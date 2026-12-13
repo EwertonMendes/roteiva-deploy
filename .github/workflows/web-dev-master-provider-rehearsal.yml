@@ -1,0 +1,47 @@
+name: DEV | Rebuild reviewed master provider receipts (no writes)
+run-name: DEV master provider rehearsal (no publication)
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact current merged private source master (DEV only)
+        type: string
+        required: true
+      source_check_run:
+        description: Completed owner push CI run for this exact master
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: web-dev-master-provider-rehearsal
+  cancel-in-progress: false
+jobs:
+  proof:
+    name: Reproduce exact owner-reviewed DEV master without deployment authority
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository_id == '1469367994' &&
+      github.actor_id == '33728924' && github.triggering_actor == 'EwertonMendes' &&
+      github.ref == 'refs/heads/master' &&
+      vars.ROTEIVA_WEB_DEV_MASTER_PROVIDER_REHEARSAL_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    environment: source-read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Seal scoped provider byte receipts from exact checked DEV master
+        env:
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          ROTEIVA_WEB_PUBLIC_BUILD_CONFIG: ${{ secrets.ROTEIVA_WEB_PUBLIC_BUILD_CONFIG }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          EXPECTED_MASTER: ${{ inputs.source_sha }}
+          CHECK_RUN_ID: ${{ inputs.source_check_run }}
+          ADMISSION_MODE: reviewed-master-dev
+        run: node scripts/rehearse-web-dev-master-provider.mjs

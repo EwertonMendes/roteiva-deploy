@@ -9,17 +9,17 @@ const assertAdmission=(d,request)=>{
   assert.ok(d.target==='dev'&&d.mode===request.mode&&SHA.test(d.sourceSha??'')&&d.sourceSha===request.sourceSha&&
     SHA.test(d.expectedMaster??'')&&d.expectedMaster===request.expectedMaster&&
     /^\d+$/.test(String(d.runId??''))&&String(d.runId)===String(request.runId)&&
-    Number.isSafeInteger(d.sourceJob)&&d.sourceJob>0&&d.attempt===1);
+    Number.isSafeInteger(d.sourceJob)&&d.sourceJob>0&&Number.isSafeInteger(d.attempt)&&d.attempt>0);
   if(d.mode==='benchmark-open-pr-dev'){
     const p=EXACT_OPEN_PR;
     assert.equal(String(d.prNumber),p.number);
     assert.equal(d.gitRef,'refs/pull/'+p.number+'/head');
     assert.equal(d.sourceSha,p.head);assert.equal(d.expectedMaster,p.master);
-    assert.equal(String(d.runId),p.runId);assert.equal(d.sourceJob,p.sourceJob);
+    assert.equal(String(d.runId),p.runId);assert.equal(d.sourceJob,p.sourceJob);assert.equal(d.attempt,p.attempt);
     return 'non-deployable-open-pr';
   }
   assert.equal(d.mode,'reviewed-master-dev');assert.equal(d.gitRef,'refs/heads/master');
-  assert.equal(d.sourceSha,d.expectedMaster);
+  assert.equal(d.sourceSha,d.expectedMaster);assert.equal(d.prNumber,'');
   return 'no-write-master-proof';
 };
 // Verify only, never chooses a release environment or cloud action. 'git' is a trusted host
