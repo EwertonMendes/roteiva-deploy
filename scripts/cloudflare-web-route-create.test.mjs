@@ -45,6 +45,8 @@ test('matches exact API route, performs 1 typed POST, then verifies canonical co
  assert.equal(p.methods.filter(([method])=>method==='POST').length,1);
  assert.ok(p.methods.some(([method,path])=>method==='GET'&&path.endsWith('/routes/'+newRoute.id)));
  assert.deepEqual(calls,[approvedDigest,approvedDigest,approvedDigest]);
+ await assert.rejects(applyExactApiRouteCreation({input,approvedDigest,token:'fixture-token',request:p.request,reauthorize:async v=>v}));
+ assert.equal(p.methods.filter(([method])=>method==='POST').length,1,'A replay must not create twice');
 });
 test('literal hostname/canonical PROD zone, Worker and version are required before any connection',async()=>{
  for(const unsafe of [
