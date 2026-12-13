@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {verifiedDevAcceptance,verifiedProdWorker} from './verify-web-firebase-prod-transition.mjs';
 
@@ -49,4 +50,16 @@ test('reject owner lookalikes, skipped evidence gate and duplicate receipts',asy
   f.methods['/actions/runs/12/attempts/1/jobs?per_page=25'].jobs[0].steps[0].conclusion='success';
   f.jobLogs[1012]+=f.jobLogs[1012];
   await assert.rejects(verifiedDevAcceptance({...f.input,acceptRunId:'11'}),/exactly one/);
+});
+
+test('Firebase PROD design remains an inactive trusted-ref fragment without automatic publication',()=>{
+  const template=readFileSync(new URL('../docs/templates/web-firebase-direct-production.yml',import.meta.url),'utf8');
+  assert.doesNotMatch(template,/^(on|schedule|workflow_dispatch):/m);
+  assert.match(template,/false && inputs\.operation == 'direct-firebase-prod' && inputs\.target == 'production'/);
+  assert.match(template,/inputs\.confirmation == 'DEPLOY ROTEIVA PROD'/);
+  assert.match(template,/environment: firebase-production/);
+  assert.match(template,/ROTEIVA_WEB_FIREBASE_DIRECT_PROD_ENABLED == 'true'/);
+  assert.ok(template.indexOf('verify-web-firebase-prod-transition.mjs "$phase"')<template.indexOf('uses: google-github-actions/auth'));
+  assert.match(template,/FUTURE_REVIEWED_LIVE_PROD_WORKER_AND_LEDGER_READBACK\.mjs/);
+  assert.doesNotMatch(template,/actions\/upload-artifact|--force|firebase deploy.*hosting:roteiva-site/);
 });
