@@ -25,11 +25,26 @@ const CONTROLS=Object.freeze({
   'scripts/smoke-environment.mjs':'0b8c6201a10d133ef82551cd62849ec0dedd216c',
   'shared/environments.ts':'f895828c1ff67d181cab5c4a703a7181a026fe36',
 });
-export function prodWranglerCommands(version){
-  const setup=['--env','prod','--config','wrangler.jsonc'];
+export function prodWranglerUpload(){
+  return ['versions','upload','worker.js','--name',APP,'--no-bundle','--env','prod',
+    '--config','wrangler.jsonc','--message',productionTag()];
+}
+export async function promoteReviewedProdVersion(token,version,request=fetch){
+  assert.ok(token&&!/\s/.test(token));
   assert.match(version??'',UUID);
-  return {upload:['versions','upload','worker.js','--no-bundle',...setup,'--message',productionTag()],
-    promote:['versions','deploy',version+'@100%',...setup,'--yes','--message',productionTag()]};
+  assert.notEqual(version,PREVIOUS.app);
+  const path=URL_ROOT+apiRoot+'/workers/scripts/'+APP+'/deployments';
+  const body={strategy:'percentage',versions:[{version_id:version,percentage:100}]};
+  // Wrangler versions deploy can PATCH non-versioned settings; this deliberately cannot.
+  const r=await request(path,{method:'POST',redirect:'error',signal:AbortSignal.timeout(25000),
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json'},
+    body:JSON.stringify(body)});
+  assert.ok(r.ok,'Protected traffic update returned an unexpected status; verify provider state before retry');
+  const result=await r.json();
+  assert.equal(result.success,true);
+  assert.match(result.result?.id??'',UUID);
+  assert.equal(result.result.strategy,body.strategy);
+  assert.deepEqual(result.result.versions,body.versions);
 }
 const regular=path=>{
   const s=lstatSync(path);assert.ok(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size<=30_000_000,'Unsafe prepared input');
@@ -127,7 +142,7 @@ async function run(){
     const exactLedger=await readLedger(PREVIOUS.app);
     const uploads=join(owned,'wrangler-new-version.ndjson');
     phase='sealed app Worker upload without traffic';
-    cli([wrangler,...prodWranglerCommands(PREVIOUS.app).upload],workerDir,{...env,WRANGLER_OUTPUT_FILE_PATH:uploads});
+    cli([wrangler,...prodWranglerUpload()],workerDir,{...env,WRANGLER_OUTPUT_FILE_PATH:uploads});
     candidate=readVersionUpload(uploads);
     const uploaded=await api(versionPath+candidate);
     assert.equal(uploaded.id,candidate);
@@ -136,8 +151,10 @@ async function run(){
     assert.deepEqual(await observeProd(api,dst,{previousSecrets:before.secrets}),before);
     assert.equal(await readLedger(PREVIOUS.app),exactLedger);
     await freshGate.gateProtectedProd();
+    assert.equal(await readLedger(PREVIOUS.app),exactLedger);
+    assert.deepEqual(await observeProd(api,dst,{previousSecrets:before.secrets}),before);
     phase='approved single-version app traffic promotion';
-    cli([wrangler,...prodWranglerCommands(candidate).promote],workerDir,env);
+    await promoteReviewedProdVersion(e.CLOUDFLARE_API_TOKEN,candidate);
     phase='exact live version, D1 and MCP smoke';
     await observeProd(api,dst,{appVersion:candidate,previousSecrets:before.secrets,messageRequired:true});
     guard('guard-environment'); guard('guard-secrets');

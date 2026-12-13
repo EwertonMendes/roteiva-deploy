@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ACCOUNT, APP, ISSUER, MCP, PREVIOUS, PROD_CORE, PROD_SHA, observeProd, productionTag,
   readVersionUpload, verifyProdVersion, verifyStagedProdConfig } from './verify-web-prod-preservation.mjs';
-import { prodWranglerCommands } from './publish-web-cloudflare-direct-prod.mjs';
+import { prodWranglerUpload, promoteReviewedProdVersion } from './publish-web-cloudflare-direct-prod.mjs';
 import { verifyActiveHostedProd } from './verify-web-prod-activation-gates.mjs';
 
 const db='082ca9da-af45-4162-a581-ed2c8c1938cb', mcpdb='ea4637b0-5021-4f3e-9d8b-39c44366d30d';
@@ -71,10 +71,9 @@ test('live inventory pins separate MCP workers and retention, without any mutati
 });
 
 test('uses separate upload and exact version traffic command, never direct deploy/migrate',t=>{
- const flags=prodWranglerCommands(prepared);
- assert.deepEqual(flags.upload.slice(0,4),['versions','upload','worker.js','--no-bundle']);
- assert.deepEqual(flags.promote.slice(0,3),['versions','deploy',prepared+'@100%']);
- assert.doesNotMatch([...flags.upload,...flags.promote].join(' '),/migrat|secret|cron|routes/);
+ const flags=prodWranglerUpload();
+ assert.deepEqual(flags.slice(0,6),['versions','upload','worker.js','--name','roteiva-api-prod','--no-bundle']);
+ assert.doesNotMatch(flags.join(' '),/migrat|secret|cron|routes/);
  const root=mkdtempSync(join(tmpdir(),'wrangler-output-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const path=join(root,'output.json'); const receipt={type:'version-upload',worker_name:APP,version_id:prepared};
@@ -107,4 +106,22 @@ test('historical proof must be exact approved isolated active workspace, not arb
  assert.deepEqual(await verifyActiveHostedProd(args),manifest);
  await assert.rejects(()=>verifyActiveHostedProd({...args,runId:'12'}),/exact reviewed/);
  await assert.rejects(()=>verifyActiveHostedProd({...args,logs:async()=> 'ROTEIVA_WEB_PROD_PREPARED_ONLY_V1 '+JSON.stringify({...manifest,profile:'default-parity'})}),/complete active MCP/);
+});
+
+test('promotes exactly one new version with one narrowly scoped API call',async()=>{
+ const calls=[];
+ const request=async(url,opts)=>{
+   calls.push([url,opts]);
+   return {ok:true,json:async()=>({success:true,result:{id:PREVIOUS.issuer,...JSON.parse(opts.body)}})};
+ };
+ await assert.rejects(()=>promoteReviewedProdVersion('fixture',PREVIOUS.app,request));
+ await assert.rejects(()=>promoteReviewedProdVersion('fixture','../../other',request));
+ assert.equal(calls.length,0);
+ await promoteReviewedProdVersion('fixture',prepared,request);
+ assert.equal(calls.length,1);
+ const [url,opts]=calls[0];
+ assert.equal(url,'https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT+'/workers/scripts/roteiva-api-prod/deployments');
+ assert.equal(opts.method,'POST');assert.equal(opts.redirect,'error');
+ assert.deepEqual(JSON.parse(opts.body),{strategy:'percentage',versions:[{percentage:100,version_id:prepared}]});
+ await assert.rejects(()=>promoteReviewedProdVersion('fixture',prepared,async()=>({ok:false})),/verify provider state before retry/);
 });
