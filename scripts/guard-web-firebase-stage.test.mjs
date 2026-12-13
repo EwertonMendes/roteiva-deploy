@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync, linkSync, readFileSync }
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { test } from 'node:test';
-import { guardFirebaseStage, getFirebaseLane, safeFirebaseConfig, verifyFirebaseHosting } from './guard-web-firebase-stage.mjs';
+import { guardFirebaseStage, getFirebaseLane, safeFirebaseConfig, verifyFirebaseHosting, prepareFirebaseHostingCopy, verifyFirebaseHostingCopy, readFirebaseHostingRelease } from './guard-web-firebase-stage.mjs';
 import { createOnlyMissingIndexes, firebaseReadClient, validateIndexCreate } from './prepare-web-firebase-indexes.mjs';
 
 const sourceSha = 'a'.repeat(40);
@@ -196,4 +196,40 @@ test('protected Firebase identity checks actual Rules readback and cross-project
   mode='foreign';
   await assert.rejects(verifyDirectFirebaseIdentity(input),/other release environment/);
   await assert.rejects(verifyDirectFirebaseIdentity({...input,projectId:'roteiva-web-prod'}),/Unexpected Firebase target/);
+});
+
+test('Firebase Hosting CLI cache stays in the disposable project, and payload is rehashed both sides',t=>{
+  const f=fixture(t);
+  const r=guardFirebaseStage(f);
+  const runnerTemp=mkdtempSync(join(tmpdir(),'firebase-runner-'));
+  t.after(()=>rmSync(runnerTemp,{recursive:true,force:true}));
+  const scratch=mkdtempSync(join(runnerTemp,'web-firebase-hosting-'));
+  const args={original:f.stage,scratch,runnerTemp,receipt:r};
+  prepareFirebaseHostingCopy(args);
+  assert.equal(readFileSync(join(scratch,'firebase.controller.json'),'utf8'),JSON.stringify({hosting:{public:'dist',site:'roteiva-web-dev'}}));
+  mkdirSync(join(scratch,'.firebase'));
+  writeFileSync(join(scratch,'.firebase','hosting.ZGlzdA.cache'),'trusted CLI scratch');
+  assert.equal(verifyFirebaseHostingCopy(args),scratch);
+  assert.deepEqual(guardFirebaseStage(f),r);
+  writeFileSync(join(scratch,'dist','index.html'),'drift');
+  assert.throws(()=>verifyFirebaseHostingCopy(args),/payload differs/);
+  assert.throws(()=>verifyFirebaseHostingCopy({...args,scratch:f.stage}),/controller-owned/);
+});
+
+test('Hosting live readback permits only the canonical channel and extracts immutable provider IDs',async()=>{
+  const job={target:'dev',accessToken:'synthetic-credential-do-not-use'};
+  const channel={url:'https://roteiva-web-dev.web.app',name:'projects/roteiva-web-dev/sites/roteiva-web-dev/channels/live',
+    release:{name:'projects/roteiva-web-dev/sites/roteiva-web-dev/channels/live/releases/1797104107202000',
+      version:{name:'projects/roteiva-web-dev/sites/roteiva-web-dev/versions/ae544d2ba1534a0c'},
+      type:'DEPLOY',message:'exact test'}};
+  const request=async (url,opt)=>{
+    assert.equal(url.href,'https://firebasehosting.googleapis.com/v1beta1/projects/roteiva-web-dev/sites/roteiva-web-dev/channels/live');
+    assert.equal(opt.method,'GET');
+    assert.equal(opt.redirect,'error');
+    return Response.json(channel);
+  };
+  assert.deepEqual(await readFirebaseHostingRelease({...job,request}),{
+    target:'dev',releaseId:'1797104107202000',versionId:'ae544d2ba1534a0c',type:'DEPLOY',message:'exact test'});
+  channel.release.version.name=channel.release.version.name.replace('roteiva-web-dev','roteiva-web-prod');
+  await assert.rejects(readFirebaseHostingRelease({...job,request}),/immutable Hosting version/);
 });
