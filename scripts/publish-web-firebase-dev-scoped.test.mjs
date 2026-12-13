@@ -52,7 +52,7 @@ test('on ambiguous Hosting outcome stops after one attempted provider write',asy
 test('canonical scoped DEV route reuses WIF only after exact isolated scope and never writes Firestore',async()=>{
   const {readFileSync}=await import('node:fs');
   const y=readFileSync(new URL('../.github/workflows/firebase-release.yml',import.meta.url),'utf8').replace(/\r\n/g,'\n');
-  const i=y.indexOf('\n  direct-firebase-dev-scoped:\n'),j=y.indexOf('\n  direct-firebase-dev:\n',i);
+  const i=y.indexOf('\n  direct-firebase-dev-scoped:\n'),j=y.indexOf('\n  verify:\n',i);
   assert.ok(i>0&&j>i);
   const inputs=y.slice(y.indexOf('    inputs:'),y.indexOf('permissions: {}'));
   assert.ok((inputs.match(/^      [a-z_]+:/gm)||[]).length<=25,'GitHub dispatch supports at most 25 top-level inputs');
