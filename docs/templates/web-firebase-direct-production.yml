@@ -13,7 +13,9 @@ jobs:
       false && inputs.operation == 'direct-firebase-prod' && inputs.target == 'production' &&
       vars.ROTEIVA_WEB_FIREBASE_DIRECT_PROD_ENABLED == 'true' &&
       (inputs.direct_firebase_phase == 'prepare-index' || inputs.direct_firebase_phase == 'publish-rules' || inputs.direct_firebase_phase == 'publish-hosting') &&
-      inputs.confirmation == 'DEPLOY ROTEIVA PROD' && inputs.pr_number == '' && inputs.package_run_id == '' &&
+      inputs.confirmation == 'DEPLOY ROTEIVA PROD' && inputs.sha == 'f4d1ba0882de987ff38a9bd79253f34e54638c5b' &&
+      inputs.prod_rehearsal_run_id == '49130865017' && inputs.prod_hosted_rehearsal_run_id == '49137130383' &&
+      inputs.pr_number == '' && inputs.package_run_id == '' &&
       !inputs.worker_only && !inputs.firestore_only && !inputs.frontend_only && !inputs.domain_cutover &&
       !inputs.mcp_activate && !inputs.mcp_stage && !inputs.billing_schema && inputs.mcp_retention == 'preserve'
     runs-on: ubuntu-latest
@@ -47,7 +49,7 @@ jobs:
           [[ "$REHEARSAL_RUN" =~ ^[1-9][0-9]{0,14}$ ]]
           [[ "$DEV_ACCEPT_RUN" =~ ^[1-9][0-9]{0,14}$ ]]
           [[ "$WORKER_RUN" =~ ^[1-9][0-9]{0,14}$ ]]
-          test "$(git hash-object scripts/FUTURE_REVIEWED_PROD_BUILDER.mjs)" = 'FUTURE_REVIEWED_IMMUTABLE_BUILDER_BLOB'
+          test "$(git hash-object scripts/prepare-web-prod-direct.mjs)" = '6601960a4bf983ffba69dff5765d23068c5302af'
           test "$(git hash-object scripts/verify-web-firebase-prod-transition.mjs)" = 'FUTURE_REVIEWED_IMMUTABLE_TRANSITION_GUARD_BLOB'
           test "$FIREBASE_PROJECT_ID" = "roteiva-web-prod"
           [[ "$FIREBASE_DEPLOY_ACCOUNT" == *@roteiva-web-prod.iam.gserviceaccount.com ]]
@@ -57,7 +59,15 @@ jobs:
           SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
           REHEARSAL_RUN_ID: ${{ inputs.prod_rehearsal_run_id }}
           ROTEIVA_WEB_PUBLIC_BUILD_CONFIG: ${{ secrets.ROTEIVA_WEB_PROD_PUBLIC_BUILD_CONFIG }}
-        run: node scripts/FUTURE_REVIEWED_PROD_BUILDER.mjs
+          RELEASE_PROVIDER: firebase
+          CONFIRMATION: ${{ inputs.confirmation }}
+          HOSTED_PROD_RUN: ${{ inputs.prod_hosted_rehearsal_run_id }}
+          RELEASE_PROFILE: active-mcp-candidate
+          REVIEWED_PROD_CORE: bccb39e508a347f2a609ce158d8f0b069d5319cba0f997d48ea3ac081033711e
+          GH_TOKEN: ${{ github.token }}
+          DEV_ACCEPT_RUN: ${{ inputs.dev_accept_run_id }}
+          WORKER_PROD_RUN: ${{ inputs.prod_worker_run_id }}
+        run: node scripts/prepare-web-prod-direct.mjs --prepare-protected-prod
       - name: Rehash trusted Firebase stage and seal exact bytes before OIDC
         env:
           STAGE: ${{ steps.bundle.outputs.stage_path }}
@@ -67,7 +77,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DEV_ACCEPT_RUN: ${{ inputs.dev_accept_run_id }}
-          PROD_WORKER_RUN: ${{ inputs.prod_worker_run_id }}
+          WORKER_PROD_RUN: ${{ inputs.prod_worker_run_id }}
           EXPECTED_CORE: ${{ steps.bundle.outputs.core_sha256 }}
           PHASE: ${{ inputs.direct_firebase_phase }}
         run: |
@@ -144,22 +154,28 @@ jobs:
           receipt="$RUNNER_TEMP/web-firebase-receipt.json"
           node scripts/guard-web-firebase-stage.mjs recheck "$STAGE" "$receipt"
           node scripts/prepare-web-firebase-indexes.mjs verify-all "$STAGE" "$receipt"
-          config="$STAGE/firebase.controller.json"
-          node scripts/guard-web-firebase-stage.mjs hosting "$STAGE" "$receipt" "$config"
-          trap 'rm -f -- "$config"' EXIT
-          "$GITHUB_WORKSPACE/tooling/firebase-deploy/node_modules/.bin/firebase" deploy --config "$config" \
-            --only hosting:roteiva-web-prod --project roteiva-web-prod --non-interactive >"$RUNNER_TEMP/web-firebase-command.log" 2>&1 || \
+          scratch="$(mktemp -d "$RUNNER_TEMP/web-firebase-hosting-XXXXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          baseline="$RUNNER_TEMP/web-firebase-hosting-baseline.json"
+          node scripts/guard-web-firebase-stage.mjs prepare-hosting-copy "$STAGE" "$receipt" "$scratch"
+          node scripts/guard-web-firebase-stage.mjs hosting-baseline "$STAGE" "$receipt" "$baseline"
+          node scripts/guard-web-firebase-stage.mjs verify-hosting-copy "$STAGE" "$receipt" "$scratch"
+          hosting_digest="$(node --input-type=module -e 'import {readFileSync} from "node:fs";const r=JSON.parse(readFileSync(process.argv[1],"utf8"));console.log(r.hostingDigest);' "$receipt")"
+          [[ "$hosting_digest" =~ ^[a-f0-9]{64}$ ]]
+          "$GITHUB_WORKSPACE/tooling/firebase-deploy/node_modules/.bin/firebase" deploy --config "$scratch/firebase.controller.json" \
+            --only hosting:roteiva-web-prod --project roteiva-web-prod --non-interactive \
+            --message "roteiva-web-prod $RELEASE_SHA $EXPECTED_CORE $hosting_digest" >"$RUNNER_TEMP/web-firebase-command.log" 2>&1 || \
             { echo 'Firebase Hosting command did not complete; check provider state before retry'; exit 1; }
-          rm -f -- "$config"
+          node scripts/guard-web-firebase-stage.mjs verify-hosting-copy "$STAGE" "$receipt" "$scratch"
           # Cache propagation can lag. Retry only the readback, never the write.
           for wait_seconds in 0 3 6 12; do
             sleep "$wait_seconds"
-            if node scripts/guard-web-firebase-stage.mjs smoke "$STAGE" "$receipt"; then
+            if node scripts/guard-web-firebase-stage.mjs hosting-postflight "$STAGE" "$receipt" "$baseline"; then
               node --input-type=module -e 'import {readFileSync} from "node:fs"; const r=JSON.parse(readFileSync(process.argv[1],"utf8")); console.log("ROTEIVA_WEB_FIREBASE_PROD_V1",r.sourceSha,r.core,r.firebaseDigest);' "$receipt"
               exit 0
             fi
           done
-          echo 'Hosting write may exist but exact live bytes were not verified; do not mark release successful' >&2
+          echo 'Hosting write may exist but exact live bytes and release were not verified; do not mark release successful' >&2
           exit 1
       - name: Remove private sealed stage and temporary logs
         if: always()
@@ -168,8 +184,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "$STAGE" ]]; then
-            [[ "$STAGE" == "$RUNNER_TEMP"/web-direct-prod-*/sealed-stage && -d "$STAGE" && ! -L "$STAGE" ]]
+            [[ "$STAGE" == "$RUNNER_TEMP"/web-direct-prod-rehearsal-*/sealed-prod-stage && -d "$STAGE" && ! -L "$STAGE" ]]
             rm -rf -- "$STAGE"
           fi
-          rm -f -- "$RUNNER_TEMP/web-firebase-receipt.json" "$RUNNER_TEMP/web-firebase-command.log"
+          rm -f -- "$RUNNER_TEMP/web-firebase-receipt.json" "$RUNNER_TEMP/web-firebase-command.log" "$RUNNER_TEMP/web-firebase-hosting-baseline.json"
 
