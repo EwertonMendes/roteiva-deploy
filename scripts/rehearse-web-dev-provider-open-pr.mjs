@@ -21,6 +21,15 @@ const LOCKS=Object.freeze({
   'api/package-lock.json':'3ab1d3052c68b888d7f2a78c03c155e9f43b2280',
 });
 const blob=b=>createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
+const DIAGNOSTIC_STAGES=new Set(['source proof and public build variables','admitted snapshot and reviewed dependency metadata',
+  'full source stamp and file parity','full sealed manifest verification','full provider partition inventory','scoped Cloudflare byte parity','scoped Firebase byte parity','Firebase owner Storybook seal',
+  'final source and controller readback']);
+let activeStage='source proof and public build variables';
+const note=stage=>{
+  assert.ok(DIAGNOSTIC_STAGES.has(stage));
+  activeStage=stage;
+  console.log('DEV benchmark phase: '+stage);
+};
 const SAFE_PATH=/^\/[a-zA-Z0-9._/-]+$/;
 export function scopedDevDockerArgs({provider,kind,sourceSha,cache,data,out,helper,env={},uid,gid}){
   assert.ok(['full','cloudflare','firebase'].includes(provider));assert.match(sourceSha,SHA);
@@ -85,13 +94,15 @@ function readApi(repo,token){
     return response.json();
   };
 }
-async function run(){
+export async function runProviderDevRehearsal(expectedMode){
   checkDevControllerContext();
   assert.equal(process.platform,'linux');assert.ok(process.getuid()>0&&process.getgid()>0);
   for(const key of ['CLOUDFLARE_API_TOKEN','FIREBASE_TOKEN','GOOGLE_APPLICATION_CREDENTIALS',
     'ACTIONS_ID_TOKEN_REQUEST_TOKEN','ACTIONS_ID_TOKEN_REQUEST_URL']) assert.ok(!process.env[key],'Provider authority forbidden');
   const e=process.env;
-  assert.equal(e.ADMISSION_MODE,'benchmark-open-pr-dev');
+  assert.ok(['benchmark-open-pr-dev','reviewed-master-dev'].includes(expectedMode));
+  assert.equal(e.ADMISSION_MODE,expectedMode);
+  const master=expectedMode==='reviewed-master-dev';
   const req={mode:e.ADMISSION_MODE,sourceSha:e.SOURCE_SHA,expectedMaster:e.EXPECTED_MASTER,
     runId:e.CHECK_RUN_ID,prNumber:e.NOMINATED_PR||''};
   const sourceApi=readApi(SOURCE,e.SOURCE_READ_TOKEN), own=readApi(CONTROLLER,e.GH_TOKEN);
@@ -99,6 +110,7 @@ async function run(){
   await current();
   const admit=request=>verifyDevSourceAdmission({sourceApi,...request});
   const config=await readPublicBuildConfig(sourceApi,e.ROTEIVA_WEB_PUBLIC_BUILD_CONFIG);
+  note('admitted snapshot and reviewed dependency metadata');
   const temp=mkdtempSync(join(realpathSync(e.RUNNER_TEMP),'web-dev-benchmark-'));
   const clone=join(temp,'clone');
   const gitEnv={PATH:e.PATH,HOME:temp,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0'};
@@ -111,7 +123,7 @@ async function run(){
       hidden('git',args,{cwd:clone,env:args[0]==='fetch'?{...gitEnv,GIT_CONFIG_COUNT:'1',
         GIT_CONFIG_KEY_0:'http.https://github.com/.extraheader',GIT_CONFIG_VALUE_0:'AUTHORIZATION: basic '+auth}:gitEnv,
         maxBuffer:350*1024*1024,stage:'admitted private Git snapshot'})});
-    assert.equal(snapshot.disposition,'non-deployable-open-pr');
+    assert.equal(snapshot.disposition,master?'no-write-master-proof':'non-deployable-open-pr');
     const pinned=Object.entries(LOCKS).map(([rel,expected])=>{
       const data=hidden('git',['show',req.sourceSha+':'+rel],{cwd:clone,env:gitEnv,stage:'reviewed dependency metadata'});
       assert.equal(blob(data),expected,'Unreviewed dependency metadata');
@@ -141,30 +153,47 @@ async function run(){
           {env:dockerEnv,stage:'isolated offline compilation'});
         const time=()=>Math.round(performance.now()-start);
         if(provider==='full'){
-          const dir=join(source,'release-output','package'), v=verifyBuiltRelease(dir,'dev',req.sourceSha);
+          const dir=join(source,'release-output','package');
+          note('full sealed manifest verification');
+          const v=verifyBuiltRelease(dir,'dev',req.sourceSha);
+          note('full provider partition inventory');
           return {partition:releasePartitionFromFullStage(dir,{target:'dev',profile:'normal-dev',
             sourceSha:req.sourceSha,reviewedAggregate:v.core.sha256}),ms:time()};
         }
         const dir=join(out,provider);
+        if(provider==='firebase')note('Firebase owner Storybook seal');
         const storybook=provider==='firebase'?sealFirebaseDevStorybook(dir):undefined;
+        if(provider==='firebase')note('scoped Firebase byte parity');
         const result=assertScopedStage(dir,{provider,expectedScope:provider,receipt:partition.receipt,meta:partition.meta,pinnedStorybook:storybook});
         return {result,storybook,ms:time()};
       }finally{for(const p of [source,meta,cache,out])rmSync(p,{recursive:true,force:true});}
     };
-    const full=build('full'), cf=build('cloudflare',full.partition), fb=build('firebase',full.partition);
+    note('full source stamp and file parity');
+    const full=build('full');
+    note('scoped Cloudflare byte parity');
+    const cf=build('cloudflare',full.partition);
+    note('scoped Firebase byte parity');
+    const fb=build('firebase',full.partition);
     assert.equal(cf.result.root,full.partition.receipt.root);assert.equal(fb.result.root,full.partition.receipt.root);
+    note('final source and controller readback');
     assert.deepEqual(await admit(req),snapshot.admission);
     await current();
-    console.log('ROTEIVA_WEB_PROVIDER_OPEN_PR_BENCHMARK_V1 '+JSON.stringify({
-      admission:snapshot.admission,partition:full.partition.receipt,firebaseStorybook:fb.storybook,
-      fullMs:full.ms,cloudflareMs:cf.ms,firebaseMs:fb.ms,scopeVerified:true,disposition:'non-deployable-open-pr'
-    }));
+    const product={admission:snapshot.admission,partition:full.partition.receipt,firebaseStorybook:fb.storybook,
+      scopeVerified:true,disposition:master?'verification-only-no-provider-write':'non-deployable-open-pr'};
+    const times={fullMs:full.ms,cloudflareMs:cf.ms,firebaseMs:fb.ms};
+    if(master){
+      console.log('ROTEIVA_WEB_PROVIDER_DEV_MASTER_V1 '+JSON.stringify(product));
+      console.log('ROTEIVA_WEB_PROVIDER_DEV_MASTER_TIMES_V1 '+JSON.stringify(times));
+    }else{
+      console.log('ROTEIVA_WEB_PROVIDER_OPEN_PR_BENCHMARK_V1 '+JSON.stringify({...product,...times}));
+    }
   } finally {rmSync(temp,{recursive:true,force:true});}
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
-  run().catch(error=>{
+export function reportSafeDevRehearsalFailure(error){
     // Do not print filesystem paths, private compiler logs, or assert payloads.
     console.error(/^DEV benchmark (?:failed at [a-zA-Z -]+\. No private command output emitted\.|public build metadata read denied \(HTTP \d{3}\)\.)$/.test(error.message)?
-      error.message:'DEV benchmark stopped before issuing any receipt; no provider writes.');
+      error.message:'DEV benchmark stopped at '+activeStage+' before issuing any receipt; no provider writes.');
     process.exitCode=1;
-  });
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
+  runProviderDevRehearsal('benchmark-open-pr-dev').catch(reportSafeDevRehearsalFailure);
