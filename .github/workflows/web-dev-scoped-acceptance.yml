@@ -1,0 +1,67 @@
+name: Accept scoped Roteiva Web DEV (no deploy)
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        type: string
+        required: true
+      ci_run:
+        type: string
+        required: true
+      partition_run:
+        type: string
+        required: true
+      worker_run:
+        type: string
+        required: true
+      worker_observer_run:
+        type: string
+        required: true
+      firebase_run:
+        type: string
+        required: true
+      firebase_observer_run:
+        type: string
+        required: true
+      confirmation:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: firebase-release-identity-development
+  queue: max
+jobs:
+  accept:
+    name: Accept exact scoped Web DEV without provider authority
+    if: >-
+      vars.ROTEIVA_WEB_DEV_SCOPED_ACCEPTANCE_ENABLED == 'true' &&
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.ref == 'refs/heads/master' && github.actor_id == '33728924' &&
+      github.triggering_actor == 'EwertonMendes' &&
+      inputs.confirmation == 'ACEITO ESTA VERSAO ROTEIVA WEB DEV'
+    runs-on: ubuntu-latest
+    environment: source-read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Record both independently read-back live provider versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          SOURCE_SHA: ${{ inputs.sha }}
+          SOURCE_CI_RUN: ${{ inputs.ci_run }}
+          PARTITION_RUN: ${{ inputs.partition_run }}
+          WORKER_RUN: ${{ inputs.worker_run }}
+          WORKER_OBSERVER_RUN: ${{ inputs.worker_observer_run }}
+          FIREBASE_RUN: ${{ inputs.firebase_run }}
+          FIREBASE_OBSERVER_RUN: ${{ inputs.firebase_observer_run }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: node scripts/verify-web-dev-scoped-acceptance.mjs accept
+
