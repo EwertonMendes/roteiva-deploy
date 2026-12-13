@@ -19,9 +19,10 @@ export async function needsPublication(api,candidate,sourceApi){
  if(versions.length!==1||versions[0].percentage!==100)throw Error('Unexpected DEV active deployment; manual review required');
  const version=await api('/versions/'+versions[0].version_id);
  if(version.id!==versions[0].version_id)throw Error('DEV active version mismatch');
- const expected={BACKOFFICE_SOURCE_SHA:candidate.sha,BACKOFFICE_ARTIFACT_ID:String(candidate.artifactId),BACKOFFICE_ARTIFACT_DIGEST:candidate.zipDigest};
+ const direct=candidate.transport==='direct';
+ const expected=direct?{BACKOFFICE_SOURCE_SHA:candidate.sha,BACKOFFICE_BUILD_RUN_ID:String(candidate.runId)}:{BACKOFFICE_SOURCE_SHA:candidate.sha,BACKOFFICE_ARTIFACT_ID:String(candidate.artifactId),BACKOFFICE_ARTIFACT_DIGEST:candidate.zipDigest};
  const matches=Object.entries(expected).every(([name,text])=>version.resources.bindings.some(b=>b.name===name&&b.type==='plain_text'&&b.text===text));
- if(!matches){
+ if(!matches || direct && !version.resources.bindings.some(b=>b.name==='BACKOFFICE_BUILD_DIGEST'&&b.type==='plain_text'&&/^sha256:[a-f0-9]{64}$/.test(b.text))){
   if(!sourceApi)return true;
   const liveSha=version.resources.bindings.find(b=>b.name==='BACKOFFICE_SOURCE_SHA'&&b.type==='plain_text')?.text;
   if(!/^[a-f0-9]{40}$/.test(liveSha??''))throw Error('Cannot verify current Backoffice DEV source');
@@ -43,10 +44,10 @@ async function main(){
  if(!output)throw Error('Missing workflow output');
  const req=(base,token)=>async path=>{if(!token)throw Error('Missing protected credential');const r=await fetch(base+path,{headers:{Authorization:'Bearer '+token,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Selection failed: HTTP '+r.status);return r.json()};
  if(process.argv[2]==='--live'){
-  const {RELEASE_SHA:sha,RELEASE_ARTIFACT_ID:artifactId,RELEASE_ZIP_DIGEST:zipDigest}=process.env;
-  if(!/^[a-f0-9]{40}$/.test(sha??'')||!/^[1-9][0-9]*$/.test(artifactId??'')||!/^sha256:[a-f0-9]{64}$/.test(zipDigest??''))throw Error('Invalid selection receipt');
+  const {RELEASE_SHA:sha,RELEASE_ARTIFACT_ID:artifactId,RELEASE_ZIP_DIGEST:zipDigest,DIRECT_RUN_ID:runId}=process.env;
+  if(!/^[a-f0-9]{40}$/.test(sha??'')||!/^[1-9][0-9]*$/.test((runId??artifactId)??'')||!runId&&!/^sha256:[a-f0-9]{64}$/.test(zipDigest??''))throw Error('Invalid selection receipt');
   const call=req(cfRoot,cf);
-  const required=await needsPublication(async p=>{const d=await call(p);if(d.success!==true)throw Error('Cloudflare selection failed');return d.result},{sha,artifactId,zipDigest},req(root,gh));
+  const required=await needsPublication(async p=>{const d=await call(p);if(d.success!==true)throw Error('Cloudflare selection failed');return d.result},runId?{transport:'direct',sha,runId}:{sha,artifactId,zipDigest},req(root,gh));
   appendFileSync(output,'ready='+required+'\n');console.log(required?'New verified DEV artifact':'DEV already serves this artifact or is holding an open reviewed PR; no publication');return;
  }
  const c=await selectCandidate(req(root,gh));
