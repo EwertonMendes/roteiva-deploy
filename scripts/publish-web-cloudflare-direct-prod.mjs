@@ -34,17 +34,38 @@ export async function promoteReviewedProdVersion(token,version,request=fetch){
   assert.match(version??'',UUID);
   assert.notEqual(version,PREVIOUS.app);
   const path=URL_ROOT+apiRoot+'/workers/scripts/'+APP+'/deployments';
-  const body={strategy:'percentage',versions:[{version_id:version,percentage:100}]};
-  // Wrangler versions deploy can PATCH non-versioned settings; this deliberately cannot.
+  const versions=[{version_id:version,percentage:100}];
+  const baselineVersions=[{version_id:PREVIOUS.app,percentage:100}];
+  const headers={Authorization:'Bearer '+token,Accept:'application/json'};
+  const getDeployments=async()=>{
+    const r=await request(path,{method:'GET',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),
+      headers:{...headers,'Cache-Control':'no-cache'}});
+    assert.ok(r.ok,'Canonical deployment state unreadable');
+    const value=await r.json();
+    assert.equal(value.success,true);
+    assert.ok(Array.isArray(value.result?.deployments)&&value.result.deployments.length>0);
+    return value.result.deployments;
+  };
+  const identities=rows=>{
+    assert.ok(Array.isArray(rows));
+    return rows.map(v=>({version_id:v.version_id,percentage:v.percentage}));
+  };
+  const [baseline]=await getDeployments();
+  assert.match(baseline.id??'',UUID);
+  assert.deepEqual(identities(baseline.versions),baselineVersions,'Production baseline changed; deployment not attempted');
+  const body={strategy:'percentage',versions};
+  // Only one traffic write. Wrangler versions deploy can PATCH non-versioned settings.
   const r=await request(path,{method:'POST',redirect:'error',signal:AbortSignal.timeout(25000),
-    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json'},
-    body:JSON.stringify(body)});
+    headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
   assert.ok(r.ok,'Protected traffic update returned an unexpected status; verify provider state before retry');
-  const result=await r.json();
-  assert.equal(result.success,true);
-  assert.match(result.result?.id??'',UUID);
-  assert.equal(result.result.strategy,body.strategy);
-  assert.deepEqual(result.result.versions,body.versions);
+  // The acknowledgment is not the authoritative deployment record. No POST response fields
+  // are required; subsequent successful state must be independently read at the canonical URL.
+  const [active,previous]=await getDeployments();
+  assert.match(active.id??'',UUID);assert.notEqual(active.id,baseline.id);
+  assert.equal(active.strategy,body.strategy);
+  assert.deepEqual(identities(active.versions),versions,'Intended version is not active at 100%; no deploy receipt');
+  assert.equal(previous?.id,baseline.id,'Previous deployment changed during guarded promotion');
+  assert.deepEqual(identities(previous?.versions),baselineVersions);
 }
 const regular=path=>{
   const s=lstatSync(path);assert.ok(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size<=30_000_000,'Unsafe prepared input');
