@@ -1,45 +1,21 @@
-# DESIGN TEMPLATE ONLY. Stored outside .github/workflows, with a hard false gate.
-# Do not install or unlock until the implementation and authorization checklist is verified.
-name: Web | Firebase direct PROD (inactive template)
-run-name: Web Firebase direct PROD · ${{ inputs.operation }}
-on:
-  workflow_dispatch:
-    inputs:
-      operation:
-        description: Verify staged bytes, prepare indexes, publish rules, or publish Hosting.
-        type: choice
-        required: true
-        options: [verify, prepare-index, publish-rules, publish-hosting]
-      source_sha:
-        description: Exact reviewed private master commit that passed authenticated DEV acceptance.
-        type: string
-        required: true
-      rehearsal_run:
-        description: Owner-dispatched successful private PROD-mode independent rehearsal for that commit.
-        type: string
-        required: true
-      dev_accept_run:
-        description: Exact authenticated owner acceptance run carrying verified DEV bytes (not a supplied hash).
-        type: string
-        required: true
-      worker_run:
-        description: Exact protected Cloudflare PROD run; required only for Hosting.
-        type: string
-      confirmation:
-        description: Enter DEPLOY ROTEIVA PROD for a writing operation.
-        type: string
-permissions: {}
-concurrency:
-  group: firebase-release-identity-production
-  queue: max
+# INACTIVE JOB FRAGMENT ONLY; NOT A STANDALONE ACTIONS WORKFLOW.
+# WIF policy expects the existing .github/workflows/firebase-release.yml reference.
+# Target deployment environment is already protected: master and owner reviewer.
+# Keep literal false, no workflow_dispatch entry and no schedule until separately authorized.
+# If activated later, explicitly integrate reviewed inputs into that existing file only.
+# Use existing firebase-release-identity-production serialization.
 jobs:
-  firebase-prod:
-    name: Verify or publish only Firebase PROD
+  direct-firebase-prod:
+    name: Publish exact Firebase PROD from isolated stage (trusted WIF)
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
       github.actor_id == '33728924' && github.triggering_actor == 'EwertonMendes' && github.ref == 'refs/heads/master' &&
-      false && vars.ROTEIVA_WEB_FIREBASE_DIRECT_PROD_ENABLED == 'true' &&
-      (inputs.operation == 'verify' || inputs.confirmation == 'DEPLOY ROTEIVA PROD')
+      false && inputs.operation == 'direct-firebase-prod' && inputs.target == 'production' &&
+      vars.ROTEIVA_WEB_FIREBASE_DIRECT_PROD_ENABLED == 'true' &&
+      (inputs.direct_firebase_phase == 'prepare-index' || inputs.direct_firebase_phase == 'publish-rules' || inputs.direct_firebase_phase == 'publish-hosting') &&
+      inputs.confirmation == 'DEPLOY ROTEIVA PROD' && inputs.pr_number == '' && inputs.package_run_id == '' &&
+      !inputs.worker_only && !inputs.firestore_only && !inputs.frontend_only && !inputs.domain_cutover &&
+      !inputs.mcp_activate && !inputs.mcp_stage && !inputs.billing_schema && inputs.mcp_retention == 'preserve'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: firebase-production
@@ -48,7 +24,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      RELEASE_SHA: ${{ inputs.source_sha }}
+      RELEASE_SHA: ${{ inputs.sha }}
       RELEASE_TARGET: prod
       FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
     steps:
@@ -61,48 +37,50 @@ jobs:
       - name: Check pinned PROD identity and inputs
         env:
           FIREBASE_DEPLOY_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
-          REHEARSAL_RUN: ${{ inputs.rehearsal_run }}
+          REHEARSAL_RUN: ${{ inputs.prod_rehearsal_run_id }}
+          WORKER_RUN: ${{ inputs.prod_worker_run_id }}
+          DEV_ACCEPT_RUN: ${{ inputs.dev_accept_run_id }}
+          PHASE: ${{ inputs.direct_firebase_phase }}
         run: |
           set -euo pipefail
           [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$REHEARSAL_RUN" =~ ^[1-9][0-9]{0,14}$ ]]
+          [[ "$DEV_ACCEPT_RUN" =~ ^[1-9][0-9]{0,14}$ ]]
+          [[ "$WORKER_RUN" =~ ^[1-9][0-9]{0,14}$ ]]
+          test "$(git hash-object scripts/FUTURE_REVIEWED_PROD_BUILDER.mjs)" = 'FUTURE_REVIEWED_IMMUTABLE_BUILDER_BLOB'
+          test "$(git hash-object scripts/verify-web-firebase-prod-transition.mjs)" = 'FUTURE_REVIEWED_IMMUTABLE_TRANSITION_GUARD_BLOB'
           test "$FIREBASE_PROJECT_ID" = "roteiva-web-prod"
           [[ "$FIREBASE_DEPLOY_ACCOUNT" == *@roteiva-web-prod.iam.gserviceaccount.com ]]
       - name: Rebuild exact private revision without destination credentials
         id: bundle
         env:
           SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
-          REHEARSAL_RUN_ID: ${{ inputs.rehearsal_run }}
-          DEV_FIREBASE_KEY: ${{ vars.FIREBASE_DEV_WEB_API_KEY }}
-          PROD_FIREBASE_KEY: ${{ vars.PROD_FIREBASE_WEB_API_KEY }}
-          PRODUCTION_BILLING_ENABLED: ${{ vars.PRODUCTION_BILLING_ENABLED }}
-          PRODUCTION_BILLING_CHECKOUT_ENABLED: ${{ vars.PRODUCTION_BILLING_CHECKOUT_ENABLED }}
-          PRODUCTION_BILLING_PIX_ENABLED: ${{ vars.PRODUCTION_BILLING_PIX_ENABLED }}
-          PRODUCTION_BILLING_PUBLIC_ROLLOUT_ENABLED: ${{ vars.PRODUCTION_BILLING_PUBLIC_ROLLOUT_ENABLED }}
+          REHEARSAL_RUN_ID: ${{ inputs.prod_rehearsal_run_id }}
+          ROTEIVA_WEB_PUBLIC_BUILD_CONFIG: ${{ secrets.ROTEIVA_WEB_PROD_PUBLIC_BUILD_CONFIG }}
         run: node scripts/FUTURE_REVIEWED_PROD_BUILDER.mjs
       - name: Rehash trusted Firebase stage and seal exact bytes before OIDC
         env:
           STAGE: ${{ steps.bundle.outputs.stage_path }}
           EXPECTED_CORE: ${{ steps.bundle.outputs.core_sha256 }}
         run: node scripts/guard-web-firebase-stage.mjs seal "$STAGE" "$RUNNER_TEMP/web-firebase-receipt.json"
-      - name: Verify authenticated accepted DEV and production release evidence before authentication
+      - name: Require authenticated exact DEV acceptance and production migration evidence before any Firebase write
         env:
           GH_TOKEN: ${{ github.token }}
-          DEV_ACCEPT_RUN: ${{ inputs.dev_accept_run }}
-          PROD_WORKER_RUN: ${{ inputs.worker_run }}
+          DEV_ACCEPT_RUN: ${{ inputs.dev_accept_run_id }}
+          PROD_WORKER_RUN: ${{ inputs.prod_worker_run_id }}
           EXPECTED_CORE: ${{ steps.bundle.outputs.core_sha256 }}
-          OPERATION: ${{ inputs.operation }}
+          PHASE: ${{ inputs.direct_firebase_phase }}
         run: |
           set -euo pipefail
           phase=infra
-          if [ "$OPERATION" = publish-hosting ]; then phase=hosting; fi
+          if [ "$PHASE" = publish-hosting ]; then phase=hosting; fi
           node scripts/verify-web-firebase-prod-transition.mjs "$phase"
+          node scripts/FUTURE_REVIEWED_LIVE_PROD_WORKER_AND_LEDGER_READBACK.mjs
       - name: Install trusted locked Firebase tools prior to authentication
-        if: inputs.operation == 'publish-rules' || inputs.operation == 'publish-hosting'
+        if: inputs.direct_firebase_phase == 'publish-rules' || inputs.direct_firebase_phase == 'publish-hosting'
         working-directory: tooling/firebase-deploy
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund --registry https://registry.npmjs.org
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
-        if: inputs.operation != 'verify'
         id: identity
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -111,16 +89,15 @@ jobs:
           token_format: access_token
           access_token_lifetime: 600s
           access_token_scopes: https://www.googleapis.com/auth/cloud-platform
-          create_credentials_file: true
-          export_environment_variables: true
+          create_credentials_file: ${{ inputs.direct_firebase_phase != 'prepare-index' }}
+          export_environment_variables: ${{ inputs.direct_firebase_phase != 'prepare-index' }}
       - name: Verify the existing workload identity is scoped to this Firebase project
-        if: inputs.operation != 'verify'
         env:
           ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
           TARGET: production
-        run: node scripts/verify-firebase-identity.mjs
+        run: node scripts/verify-direct-firebase-identity.mjs
       - name: Prepare only missing reviewed Firestore indexes
-        if: inputs.operation == 'prepare-index'
+        if: inputs.direct_firebase_phase == 'prepare-index'
         env:
           ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
           STAGE: ${{ steps.bundle.outputs.stage_path }}
@@ -130,7 +107,7 @@ jobs:
           node scripts/guard-web-firebase-stage.mjs recheck "$STAGE" "$RUNNER_TEMP/web-firebase-receipt.json"
           node scripts/prepare-web-firebase-indexes.mjs prepare-index "$STAGE" "$RUNNER_TEMP/web-firebase-receipt.json"
       - name: Publish rules only when all expected indexes are ready, then verify exact rules
-        if: inputs.operation == 'publish-rules'
+        if: inputs.direct_firebase_phase == 'publish-rules'
         env:
           ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
           STAGE: ${{ steps.bundle.outputs.stage_path }}
@@ -140,6 +117,13 @@ jobs:
           receipt="$RUNNER_TEMP/web-firebase-receipt.json"
           node scripts/guard-web-firebase-stage.mjs recheck "$STAGE" "$receipt"
           node scripts/prepare-web-firebase-indexes.mjs inspect-index "$STAGE" "$receipt"
+          convergence=0
+          node scripts/prepare-web-firebase-indexes.mjs verify-all "$STAGE" "$receipt" || convergence=$?
+          if [ "$convergence" = 0 ]; then
+            echo 'The reviewed Firebase PROD rules and indexes are already live; no write is required.'
+            exit 0
+          fi
+          test "$convergence" = 2
           config="$STAGE/firebase.controller.json"
           node scripts/guard-web-firebase-stage.mjs rules "$STAGE" "$receipt" "$config"
           trap 'rm -f -- "$config"' EXIT
@@ -149,8 +133,8 @@ jobs:
           rm -f -- "$config"
           node scripts/guard-web-firebase-stage.mjs recheck "$STAGE" "$receipt"
           node scripts/prepare-web-firebase-indexes.mjs verify-all "$STAGE" "$receipt"
-      - name: Publish only the canonical PROD app Hosting site, verify exact app bytes
-        if: inputs.operation == 'publish-hosting'
+      - name: Publish only canonical PROD app Hosting and verify exact live app bytes
+        if: inputs.direct_firebase_phase == 'publish-hosting'
         env:
           ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
           STAGE: ${{ steps.bundle.outputs.stage_path }}
@@ -177,6 +161,15 @@ jobs:
           done
           echo 'Hosting write may exist but exact live bytes were not verified; do not mark release successful' >&2
           exit 1
-      - name: Remove private temporary logs
+      - name: Remove private sealed stage and temporary logs
         if: always()
-        run: rm -f -- "$RUNNER_TEMP/web-firebase-receipt.json" "$RUNNER_TEMP/web-firebase-command.log"
+        env:
+          STAGE: ${{ steps.bundle.outputs.stage_path }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$STAGE" ]]; then
+            [[ "$STAGE" == "$RUNNER_TEMP"/web-direct-prod-*/sealed-stage && -d "$STAGE" && ! -L "$STAGE" ]]
+            rm -rf -- "$STAGE"
+          fi
+          rm -f -- "$RUNNER_TEMP/web-firebase-receipt.json" "$RUNNER_TEMP/web-firebase-command.log"
+
