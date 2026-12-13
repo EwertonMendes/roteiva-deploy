@@ -114,14 +114,16 @@ test('Hosting requires same-source Worker receipt pinned to the same controller 
   const methods={
     '/actions/workflows/web-cloudflare-direct-dev.yml':{id:12,path:'.github/workflows/web-cloudflare-direct-dev.yml',state:'active'},
     '/actions/workflows/12/runs?branch=master&event=workflow_dispatch&per_page=10':{workflow_runs:[run]},
+    ['/contents/.github/workflows/web-cloudflare-direct-dev.yml?ref='+controllerSha]:{sha:'132dbc28bf063dd5b1c129c36d47c8718bcbced1'},
     '/actions/runs/31':run,
     '/actions/runs/31/attempts/1/jobs?per_page=25':{jobs:[{id:9,name:'Publish sealed Cloudflare Web DEV',status:'completed',
-      conclusion:'success',head_sha:controllerSha}]},
+      conclusion:'success',head_sha:controllerSha,steps:[{name:'Guard, publish and verify the approved DEV Worker from host-sealed bytes',status:'completed',conclusion:'success'}]}]},
   };
   const api=async path=>{assert.ok(methods[path]);return methods[path];};
   const logs=async()=> '2026-12-13T15:10:10.000Z ROTEIVA_WEB_CLOUDFLARE_DEV_V1 '+sourceSha+' '+core+' '+version+'\n';
   const input={api,logs,runId:'31',sourceSha,core,controllerSha};
   assert.equal(await requireWebDevWorker(input),version);
+  methods['/contents/.github/workflows/web-cloudflare-direct-dev.yml?ref='+'e'.repeat(40)]={sha:'132dbc28bf063dd5b1c129c36d47c8718bcbced1'};
   await assert.rejects(requireWebDevWorker({...input,controllerSha:'e'.repeat(40)}),/Invalid or stale/);
   await assert.rejects(requireWebDevWorker({...input,sourceSha:'d'.repeat(40)}),/exact Firebase candidate/);
   await assert.rejects(requireWebDevWorker({...input,logs:async()=> (await logs())+(await logs())}),/one trusted/);
