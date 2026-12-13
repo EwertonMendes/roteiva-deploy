@@ -206,6 +206,12 @@ async function main() {
   await verifyAccess(api);
   await verifyNoAlternateRoutes(api);
   const pinnedCentral = await verifyCentral(api, centralVersion);
+  if (receipt.transport === 'direct') {
+    const previous = await activeVersion(api, dev.worker);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, 'Previous active DEV Worker version: `' + previous.id + '` (rollback reference).\n');
+    }
+  }
   const config = deployConfig(sha);
   Object.assign(config.vars,releaseBindings(receipt));
   writeFileSync(join(dir, 'deploy.json'), JSON.stringify(config), {mode: 0o600, flag: 'wx'});
@@ -213,7 +219,7 @@ async function main() {
   try {
     execFileSync(process.execPath, [wrangler, 'deploy', '--config', 'deploy.json', '--no-bundle'], {
       cwd: dir,
-      env: {...process.env, CLOUDFLARE_ACCOUNT_ID: dev.account, WRANGLER_SEND_METRICS: 'false', CI: 'true'},
+      env: {...process.env, CLOUDFLARE_ACCOUNT_ID: dev.account, WRANGLER_SEND_METRICS: 'false', WRANGLER_WRITE_LOGS: 'false', CI: 'true'},
       stdio: 'pipe',
       timeout: 300_000,
     });
