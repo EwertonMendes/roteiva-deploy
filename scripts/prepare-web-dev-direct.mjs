@@ -22,6 +22,16 @@ const META=Object.freeze({
 const BILLING=['PRODUCTION_BILLING_ENABLED','PRODUCTION_BILLING_CHECKOUT_ENABLED',
   'PRODUCTION_BILLING_PIX_ENABLED','PRODUCTION_BILLING_PUBLIC_ROLLOUT_ENABLED'];
 const tarLimit=350*1024*1024;
+const COMPILE_STAGES=Object.freeze({
+  31:'isolated pnpm install',32:'isolated API dependency installation',
+  33:'isolated frontend build',34:'isolated API build',
+  35:'isolated static verification',36:'isolated environment verification',
+  37:'isolated release staging before Storybook success',38:'isolated release staging after Storybook success',
+  39:'isolated staged dependency comparison',40:'isolated staged Wrangler dry run',
+});
+export function isolateDiagnostic(status){
+  return Object.hasOwn(COMPILE_STAGES,status)?COMPILE_STAGES[status]:'isolated offline compile';
+}
 const DEP_TOOL_FLAGS='--userconfig=/dev/null --globalconfig=/tmp/roteiva-global-empty.npmrc';
 const blob = data => createHash('sha1').update('blob '+data.length+'\0').update(data).digest('hex');
 
@@ -79,19 +89,27 @@ export function dockerArgs({ kind, cache, data, env={}, uid, gid }) {
     'npm ci --prefix api --ignore-scripts --no-audit --no-fund --cache /cache/npm --registry=https://registry.npmjs.org '+DEP_TOOL_FLAGS,
   ].join('; ');
   const compile=['set -eu','export PATH=/cache/tooling/node_modules/.bin:$PATH',
-    'pnpm install --frozen-lockfile --offline --store-dir /cache/pnpm',
-    'npm ci --prefix api --ignore-scripts --offline --no-audit --no-fund --cache /cache/npm '+DEP_TOOL_FLAGS,
-    'pnpm build','npm run build --prefix api','node scripts/verify-static-build.mjs dist /',
-    'node scripts/verify-environment-build.mjs dev','node scripts/release/prepare-release.mjs dev',
-    'cd release-output/package/api','cmp package.json ../../../api/package.json','cmp package-lock.json ../../../api/package-lock.json',
-    '../../../api/node_modules/.bin/wrangler deploy worker.js --no-bundle --env dev --config wrangler.jsonc --dry-run',
+    'phase(){ code="$1"; shift; "$@" || exit "$code"; }',
+    'phase 31 pnpm install --frozen-lockfile --offline --store-dir /cache/pnpm',
+    'phase 32 npm ci --prefix api --ignore-scripts --offline --no-audit --no-fund --cache /cache/npm '+DEP_TOOL_FLAGS,
+    'phase 33 pnpm build','phase 34 npm run build --prefix api',
+    'phase 35 node scripts/verify-static-build.mjs dist /',
+    'phase 36 node scripts/verify-environment-build.mjs dev',
+    "if ! node scripts/release/prepare-release.mjs dev >/tmp/roteiva-stage.log 2>&1; then if grep -qxF 'DEV-only Storybook verified and staged.' /tmp/roteiva-stage.log; then exit 38; else exit 37; fi; fi",
+    'cd release-output/package/api || exit 39',
+    'phase 39 cmp package.json ../../../api/package.json',
+    'phase 39 cmp package-lock.json ../../../api/package-lock.json',
+    'phase 40 ../../../api/node_modules/.bin/wrangler deploy worker.js --no-bundle --env dev --config wrangler.jsonc --dry-run',
   ].join('; ');
   return [...base,IMAGE,'sh','-euc',kind==='compile'?compile:bootstrap];
 }
 
 function silent(command,args,{env,cwd,timeout=360000,maxBuffer=6_000_000}={},stage) {
   try { return execFileSync(command,args,{env,cwd,timeout,maxBuffer,stdio:['ignore','pipe','pipe']}); }
-  catch { throw new Error('Private Web '+stage+' failed; command output suppressed'); }
+  catch (error) {
+    const reported=stage==='isolated offline compile'?isolateDiagnostic(error.status):stage;
+    throw new Error('Private Web '+reported+' failed; command output suppressed');
+  }
 }
 function physical(dir) {
   const s=lstatSync(dir);
