@@ -3,7 +3,7 @@ import test from 'node:test';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dockerArgs, IMAGE, PILOT, publicBuildEnv, readPublicBuildConfig, verifyPilotStage } from './prepare-web-dev-direct.mjs';
+import { dockerArgs, IMAGE, isolateDiagnostic, PILOT, publicBuildEnv, readPublicBuildConfig, verifyPilotStage } from './prepare-web-dev-direct.mjs';
 import { readCloudflareEnvironment, verifyCloudflareDevConfig, verifyCloudflareVersion, verifyPrivilegedTools } from './publish-web-cloudflare-direct-dev.mjs';
 
 const id='12345678-1111-2222-3333-123456789abc';
@@ -133,4 +133,14 @@ test('reads exactly five public build keys privately and rejects extra masked fi
     JSON.stringify(config)),config);
   await assert.rejects(()=>readPublicBuildConfig(async()=>({}),JSON.stringify({...config,CLOUDFLARE_API_TOKEN:'x'})),
     /only the agreed public/);
+});
+
+test('offline preparation reports only trusted bounded phase codes and suppresses raw build text',()=>{
+  assert.equal(isolateDiagnostic(31),'isolated pnpm install');
+  assert.equal(isolateDiagnostic(34),'isolated API build');
+  assert.equal(isolateDiagnostic(40),'isolated staged Wrangler dry run');
+  assert.equal(isolateDiagnostic('untrusted stdout'),'isolated offline compile');
+  const flags=dockerArgs({kind:'compile',cache:'/tmp/test/cache',data:'/tmp/test/source',uid:1001,gid:1001,env:pure});
+  assert.match(flags.at(-1),/phase 33 pnpm build/);
+  assert.match(flags.at(-1),/\/tmp\/roteiva-stage\.log 2>&1/);
 });
