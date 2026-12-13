@@ -99,10 +99,12 @@ export function dockerArgs({ kind, cache, data, env={}, uid, gid }) {
     'phase 35 node scripts/verify-static-build.mjs dist /',
     'phase 36 node scripts/verify-environment-build.mjs dev',
     "if ! node scripts/release/prepare-release.mjs dev >/tmp/roteiva-stage.log 2>&1; then if grep -qxF 'DEV-only Storybook verified and staged.' /tmp/roteiva-stage.log; then exit 38; else exit 37; fi; fi",
-    'cd release-output/package/api || exit 39',
-    'phase 39 cmp package.json ../../../api/package.json',
-    'phase 39 cmp package-lock.json ../../../api/package-lock.json',
-    'phase 40 ../../../api/node_modules/.bin/wrangler deploy worker.js --no-bundle --env dev --config wrangler.jsonc --dry-run',
+    'phase 39 cmp release-output/package/api/package.json api/package.json',
+    'phase 39 cmp release-output/package/api/package-lock.json api/package-lock.json',
+    'dry="$(mktemp -d /tmp/web-wrangler-check.XXXXXX)" || exit 40',
+    'phase 40 cp -a release-output/package/api "$dry"',
+    'phase 40 sh -euc \'cd "$1"; /stage/api/node_modules/.bin/wrangler deploy worker.js --no-bundle --env dev --config wrangler.jsonc --dry-run\' -- "$dry/api"',
+
   ].join('; ');
   return [...base,IMAGE,'sh','-euc',kind==='compile'?compile:bootstrap];
 }
@@ -133,7 +135,8 @@ function validateOutputTree(root, directory=root, limits={files:0,bytes:0}) {
     if(!approvedHidden){
       if(name.startsWith('.')){
         const code=directory===join(root,'dist','storybook')&&name==='.nojekyll'
-          ? 'storybookKnownMarker' : inStorybook ? 'storybookHidden' : 'coreHidden';
+          ? 'storybookKnownMarker' : directory===join(root,'api')&&name==='.wrangler'
+            ? 'apiWranglerScratch' : inStorybook ? 'storybookHidden' : 'coreHidden';
         throw new SafeStageFailure(code);
       }
       if(!/^[A-Za-z0-9_@+.,()!-][A-Za-z0-9_@+.,()!-]*$/.test(name)||name.endsWith('.'))
@@ -163,6 +166,7 @@ const STAGE_MESSAGES=Object.freeze({
   inventory:'host staged file inventory and safety',
   storybookKnownMarker:'staged Storybook known dot marker not yet approved',
   storybookHidden:'staged Storybook hidden path',coreHidden:'staged core hidden path',
+  apiWranglerScratch:'staged API Wrangler scratch path (forbidden)',
   storybookName:'staged Storybook path encoding',coreName:'staged core path encoding',
   modules:'staged dependency directory',type:'staged non-regular filesystem type',
   link:'staged symbolic link',hardlink:'staged hard link',
