@@ -87,8 +87,11 @@ function regular(path,limit=20_000_000) {
 function validateOutputTree(root, directory=root, limits={files:0,bytes:0}) {
   physical(directory);
   for(const name of readdirSync(directory)) {
-    assert.match(name,/^[A-Za-z0-9_@+.,()!-][A-Za-z0-9_@+.,()!-]*$/,'Unexpected staged path component');
-    assert.ok(!name.startsWith('.')&&!name.endsWith('.')&&name.toLowerCase()!=='node_modules','Unsafe staged path');
+    const approvedHidden=directory===join(root,'dist')&&name==='.nojekyll';
+    if(!approvedHidden){
+      assert.match(name,/^[A-Za-z0-9_@+.,()!-][A-Za-z0-9_@+.,()!-]*$/,'Unexpected staged path component');
+      assert.ok(!name.startsWith('.')&&!name.endsWith('.')&&name.toLowerCase()!=='node_modules','Unsafe staged path');
+    }
     const path=join(directory,name), st=lstatSync(path);
     if(st.isDirectory()&&!st.isSymbolicLink()) validateOutputTree(root,path,limits);
     else {
@@ -186,6 +189,8 @@ async function run(){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(error=>{
   // assert.deepEqual on filesystem metadata may expose private staged paths. Emit only bounded contextual error.
-  console.error('Protected Web preparation failed; no publication prerequisites were emitted.');
+  const message=typeof error.message==='string'&&/^Private Web [a-zA-Z -]+ failed; command output suppressed$/.test(error.message)
+    ? error.message : 'Protected Web preparation failed; no publication prerequisites were emitted.';
+  console.error(message);
   process.exitCode=1;
 });
