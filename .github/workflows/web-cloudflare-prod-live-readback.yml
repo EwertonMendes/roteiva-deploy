@@ -1,0 +1,62 @@
+name: Read active Cloudflare Web PROD release
+run-name: PROD | Observe exact Cloudflare Worker and D1
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        type: string
+        required: true
+      phase:
+        type: choice
+        options: [baseline, post-publish]
+        required: true
+      worker_run_id:
+        type: string
+        required: false
+      confirmation:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: firebase-release-identity-production
+  queue: max
+jobs:
+  observe:
+    name: Read active Cloudflare Web PROD release (no writes)
+    if: >-
+      vars.ROTEIVA_WEB_CLOUDFLARE_PROD_OBSERVER_ENABLED == 'true' &&
+      vars.ROTEIVA_WEB_DIRECT_CLOUDFLARE_PROD_ENABLED != 'true' &&
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.ref == 'refs/heads/master' && github.actor_id == '33728924' &&
+      github.triggering_actor == 'EwertonMendes' &&
+      inputs.sha == 'f4d1ba0882de987ff38a9bd79253f34e54638c5b' &&
+      inputs.confirmation == 'VERIFICAR CLOUDFLARE PROD SEM PUBLICAR' &&
+      ((inputs.phase == 'baseline' && inputs.worker_run_id == '') ||
+       (inputs.phase == 'post-publish' && inputs.worker_run_id != ''))
+    runs-on: ubuntu-latest
+    environment: cloudflare-production
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Test bounded Cloudflare verification and fixed D1 SELECT
+        run: node --test scripts/observe-web-cloudflare-prod.test.mjs
+      - name: Verify exact live PROD Worker version and approved D1 ledger without writes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+          RELEASE_SHA: ${{ inputs.sha }}
+          OBSERVATION_PHASE: ${{ inputs.phase }}
+          WORKER_PROD_RUN: ${{ inputs.worker_run_id }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: node scripts/observe-web-cloudflare-prod.mjs

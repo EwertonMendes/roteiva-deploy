@@ -11,10 +11,10 @@ on:
         type: string
         required: true
       profile:
-        description: Compare reviewed default bytes or prepare active MCP candidate only
+        description: Prepare the already reviewed active MCP profile, without publication
         type: choice
-        options: [default-parity, active-mcp-candidate]
-        default: default-parity
+        options: [active-mcp-candidate]
+        default: active-mcp-candidate
         required: true
 permissions:
   contents: read
