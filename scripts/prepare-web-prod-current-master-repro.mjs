@@ -6,6 +6,7 @@ import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkDevControllerContext } from './verify-dev-source-admission.mjs';
 import { verifyProdReproAdmission } from './verify-web-prod-repro-admission.mjs';
+import { createFreshProdProofReader, ScopedProofReadError } from './web-prod-proof-read.mjs';
 import { IMAGE, PROD_PILOT, isolateDiagnostic, readPublicBuildConfig, dockerArgs, verifyProdActivationShape } from './prepare-web-prod-direct.mjs';
 import { verifyBuiltRelease } from './verify-web-sealed-stage.mjs';
 import { releasePartitionFromFullStage } from './verify-web-provider-partition.mjs';
@@ -142,17 +143,6 @@ export function compareRecurringBuilds(first,second){
   return first;
 }
 
-function service(repo,token){
-  assert.ok(token,'Scoped GitHub read credential missing');
-  return async path=>{
-    const response=await fetch('https://api.github.com/repos/'+repo+path,{method:'GET',
-      redirect:'error',cache:'no-store',signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+token,
-        Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}});
-    if(!response.ok&&path.startsWith('/actions/variables/'))throw new Error('Public build variable read denied (HTTP '+response.status+').');
-    assert.ok(response.ok,'GitHub provenance read failed');
-    return response.json();
-  };
-}
 function controllerJobLog(id,token){
   assert.ok(Number.isSafeInteger(id)&&id>0);
   const r=spawnSync('gh',['api','--allow-escape-sequences','/repos/'+CONTROLLER+'/actions/jobs/'+id+'/logs'],{
@@ -177,7 +167,8 @@ async function run(){
   assert.ok(!env.CLOUDFLARE_API_TOKEN&&!env.GOOGLE_APPLICATION_CREDENTIALS&&!env.ACTIONS_ID_TOKEN_REQUEST_TOKEN);
   assert.equal(process.platform,'linux');
   assert.ok(env.RUNNER_TEMP&&env.SOURCE_READ_TOKEN&&process.getuid()>0&&process.getgid()>0);
-  const sourceApi=service(SOURCE,env.SOURCE_READ_TOKEN),api=service(CONTROLLER,env.GH_TOKEN);
+  const sourceApi=createFreshProdProofReader({scope:'source',token:env.SOURCE_READ_TOKEN});
+  const api=createFreshProdProofReader({scope:'controller',token:env.GH_TOKEN});
   const args={api,sourceApi,logs:id=>controllerJobLog(id,env.GH_TOKEN),controllerSha:env.GITHUB_SHA,
     sourceSha:env.SOURCE_SHA,sourceCiRunId:env.SOURCE_CI_RUN_ID,sourceCiAttempt:env.SOURCE_CI_ATTEMPT,admissionRunId:env.ADMISSION_RUN_ID};
   mark('admission-proof');
@@ -254,7 +245,7 @@ async function run(){
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(error=>{
-  const message=error instanceof SafeStageFailure||/^Private Web [a-zA-Z -]+ failed; command output suppressed$/.test(error.message)
+  const message=error instanceof SafeStageFailure||error instanceof ScopedProofReadError||['Controller master changed','Reviewed source master changed','Source master changed'].includes(error.message)||/^Private Web [a-zA-Z -]+ failed; command output suppressed$/.test(error.message)
     ||/^Public build variable read denied \(HTTP \d{3}\)\.$/.test(error.message)
     ? error.message:'Read-only production rehearsal stopped at '+phase+'; no proof emitted.';
   console.error(message);process.exitCode=1;
