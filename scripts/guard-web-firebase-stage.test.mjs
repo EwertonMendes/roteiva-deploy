@@ -223,7 +223,7 @@ test('Hosting live readback permits only the canonical channel and extracts immu
       version:{name:'projects/roteiva-web-dev/sites/roteiva-web-dev/versions/ae544d2ba1534a0c'},
       type:'DEPLOY',message:'exact test'}};
   const request=async (url,opt)=>{
-    assert.equal(url.href,'https://firebasehosting.googleapis.com/v1beta1/sites/roteiva-web-dev/channels/live');
+    assert.equal(url.href,'https://firebasehosting.googleapis.com/v1beta1/projects/roteiva-web-dev/sites/roteiva-web-dev/channels/live');
     assert.equal(opt.method,'GET');
     assert.equal(opt.redirect,'error');
     return Response.json(channel);
