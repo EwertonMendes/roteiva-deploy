@@ -117,7 +117,7 @@ async function run(e,mode){
    return route.digest;
   };
   await health();
-  await applyExactApiRouteCreation({input:descriptor.route,approvedDigest:route.digest,reauthorize:authorize,token:e.CLOUDFLARE_API_TOKEN});
+  await applyExactApiRouteCreation({input:descriptor.route,approvedDigest:route.digest,reauthorize:authorize,token:e.CLOUDFLARE_API_TOKEN,zoneToken:e.CLOUDFLARE_ROUTE_API_TOKEN||undefined});
   await health();
   console.log('ROTEIVA_CLOUDFLARE_ROUTE_VERIFIED_V1',sealed);
   return;

@@ -72,18 +72,22 @@ export function planExactApiRouteCreation({target,zone,worker,version,pattern,ba
 // This is callable only by an integrated protected controller. reauthorize
 // must attest owner/exact source/plan and exclusive operational ownership of
 // the managed routes. An Actions mutex alone is not a provider CAS.
-export async function applyExactApiRouteCreation({input,approvedDigest,reauthorize,token,request=fetch}){
+export async function applyExactApiRouteCreation({input,approvedDigest,reauthorize,token,zoneToken=token,request=fetch}){
  const plan=planExactApiRouteCreation(input);
  assert.match(approvedDigest??'',hex);
  assert.equal(plan.digest,approvedDigest,'Reviewed route plan digest changed');
  assert.ok(typeof token==='string'&&token.length>0&&!/\s/.test(token));
+ assert.ok(typeof zoneToken==='string'&&zoneToken.length>0&&!/\s/.test(zoneToken));
  assert.equal(typeof reauthorize,'function');
  const auth=async()=>assert.equal(await reauthorize(plan.digest),approvedDigest,'Reviewed route authorization expired');
- const headers={Authorization:'Bearer '+token,Accept:'application/json','Cache-Control':'no-cache'};
+ const headers=path=>({Authorization:'Bearer '+(path===root||path.startsWith(root+'/')?zoneToken:token),
+  Accept:'application/json','Cache-Control':'no-cache'});
+ const purpose=path=>path===root?'zone metadata':path===routes?'zone route inventory':
+  path===deployments?'Worker deployments':path===domains?'Worker custom domain':'exact route readback';
  async function get(path){
   assert.ok([root,routes,deployments,domains].includes(path)||path.startsWith(routes+'/')&&cfId.test(path.slice(routes.length+1)));
-  const r=await request(origin+path,{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
-  assert.ok(r.ok,'Canonical route read unavailable');
+  const r=await request(origin+path,{method:'GET',headers:headers(path),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
+  assert.ok(r.ok,'Canonical route read unavailable ('+purpose(path)+', HTTP '+r.status+')');
   const data=await r.json();
   assert.equal(data.success,true,'Provider did not authenticate read');
   if(Array.isArray(data.result)&&data.result_info){
@@ -107,7 +111,7 @@ export async function applyExactApiRouteCreation({input,approvedDigest,reauthori
  let response;
  try {
   response=await request(origin+routes,{method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),
-   headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({pattern:plan.pattern,script:plan.worker})});
+   headers:{...headers(routes),'Content-Type':'application/json'},body:JSON.stringify({pattern:plan.pattern,script:plan.worker})});
   assert.ok(response.ok);
   const data=await response.json();
   assert.equal(data.success,true);
