@@ -6,6 +6,7 @@ run-name: >-
       inputs.operation == 'verify' && 'Verify Firebase deploy permissions' ||
       inputs.operation == 'verify-direct-dev-identity' && 'Verify existing identity for direct Firebase DEV' ||
       inputs.operation == 'observe-direct-dev-hosting' && 'Observe exact Firebase DEV Hosting' ||
+      inputs.operation == 'direct-firebase-prod' && format('Direct protected Firebase {0}', inputs.direct_firebase_phase) ||
       inputs.operation == 'direct-firebase-dev' && format('Direct Firebase {0}', inputs.direct_firebase_phase) ||
       inputs.operation == 'preview' && 'Deploy PR preview' ||
       inputs.operation == 'fast-dev' && 'Publish fast PR test build (DEV only)' ||
@@ -32,20 +33,35 @@ on:
         type: choice
         required: true
         default: verify
-        options: [verify, release, auto-dev, preview, fast-dev, site, observability, qa-infra, verify-direct-dev-identity, direct-firebase-dev, observe-direct-dev-hosting]
+        options: [verify, release, auto-dev, preview, fast-dev, site, observability, qa-infra, verify-direct-dev-identity, direct-firebase-dev, observe-direct-dev-hosting, direct-firebase-prod]
       dev_hosting_publish_run_id:
         description: Known exact successful Firebase DEV Hosting run (observation only).
         type: string
       direct_firebase_phase:
-        description: Direct Firebase DEV phase only; unsupported for other operations.
+        description: Approved direct Firebase phase. verify-prod-ready is PROD read-only.
         type: choice
-        options: [none, prepare-index, publish-rules, publish-hosting]
+        options: [none, verify-prod-ready, prepare-index, publish-rules, publish-hosting]
         default: none
       direct_rehearsal_run_id:
         description: Successful exact private no-upload DEV rehearsal run for direct Firebase only.
         type: string
       direct_worker_run_id:
         description: Successful protected exact direct Cloudflare DEV run on this controller revision.
+        type: string
+      dev_accept_run_id:
+        description: Authenticated exact DEV acceptance on current reviewed controller (direct PROD only).
+        type: string
+      prod_rehearsal_run_id:
+        description: Exact independently validated private active PROD source rehearsal (direct PROD only).
+        type: string
+      prod_hosted_rehearsal_run_id:
+        description: Exact hosted isolated production parity successful run (direct PROD only).
+        type: string
+      prod_worker_run_id:
+        description: Exact protected Cloudflare PROD publish and migration evidence (direct PROD only).
+        type: string
+      prod_worker_observer_run_id:
+        description: Fresh protected read-only Cloudflare PROD Worker and D1 observation (direct PROD only).
         type: string
       pr_number:
         description: Optional same-repository PR number (DEV only)
@@ -979,3 +995,233 @@ jobs:
           state=failure
           if [ "$WORKER" = success ] && [ "$FIREBASE" = success ]; then state=success; fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/deployments/$RECEIPT_ID/statuses" -f state="$state" -f description="DEV release $state" >/dev/null
+
+  direct-firebase-prod-evidence:
+    name: Check protected Firebase PROD source and provider evidence without WIF
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.actor_id == '33728924' && github.triggering_actor == 'EwertonMendes' && github.ref == 'refs/heads/master' &&
+      inputs.operation == 'direct-firebase-prod' && inputs.target == 'production' &&
+      vars.ROTEIVA_WEB_FIREBASE_DIRECT_PROD_ENABLED == 'true' &&
+      (inputs.direct_firebase_phase == 'verify-prod-ready' || inputs.direct_firebase_phase == 'prepare-index' || inputs.direct_firebase_phase == 'publish-rules' || inputs.direct_firebase_phase == 'publish-hosting') &&
+      inputs.confirmation == 'DEPLOY ROTEIVA PROD' && inputs.sha == 'f4d1ba0882de987ff38a9bd79253f34e54638c5b' &&
+      inputs.prod_rehearsal_run_id == '49130865017' && inputs.prod_hosted_rehearsal_run_id == '49137130383' &&
+      inputs.pr_number == '' && inputs.package_run_id == '' &&
+      !inputs.worker_only && !inputs.firestore_only && !inputs.frontend_only && !inputs.domain_cutover &&
+      !inputs.mcp_activate && !inputs.mcp_stage && !inputs.billing_schema && inputs.mcp_retention == 'preserve'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Verify authenticated DEV acceptance, target digest and fresh Cloudflare PROD readback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ inputs.sha }}
+          DEV_ACCEPT_RUN: ${{ inputs.dev_accept_run_id }}
+          WORKER_PROD_RUN: ${{ inputs.prod_worker_run_id }}
+          PROD_OBSERVATION_RUN: ${{ inputs.prod_worker_observer_run_id }}
+          EXPECTED_CORE: bccb39e508a347f2a609ce158d8f0b069d5319cba0f997d48ea3ac081033711e
+        run: node scripts/verify-firebase-prod-observation.mjs
+
+  direct-firebase-prod:
+    name: Publish exact Firebase PROD from isolated stage (trusted WIF)
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.actor_id == '33728924' && github.triggering_actor == 'EwertonMendes' && github.ref == 'refs/heads/master' &&
+      inputs.operation == 'direct-firebase-prod' && inputs.target == 'production' &&
+      vars.ROTEIVA_WEB_FIREBASE_DIRECT_PROD_ENABLED == 'true' &&
+      (inputs.direct_firebase_phase == 'verify-prod-ready' || inputs.direct_firebase_phase == 'prepare-index' || inputs.direct_firebase_phase == 'publish-rules' || inputs.direct_firebase_phase == 'publish-hosting') &&
+      inputs.confirmation == 'DEPLOY ROTEIVA PROD' && inputs.sha == 'f4d1ba0882de987ff38a9bd79253f34e54638c5b' &&
+      inputs.prod_rehearsal_run_id == '49130865017' && inputs.prod_hosted_rehearsal_run_id == '49137130383' &&
+      inputs.pr_number == '' && inputs.package_run_id == '' &&
+      !inputs.worker_only && !inputs.firestore_only && !inputs.frontend_only && !inputs.domain_cutover &&
+      !inputs.mcp_activate && !inputs.mcp_stage && !inputs.billing_schema && inputs.mcp_retention == 'preserve'
+    needs: direct-firebase-prod-evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: firebase-production
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      RELEASE_SHA: ${{ inputs.sha }}
+      RELEASE_TARGET: prod
+      FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Check pinned PROD identity and inputs
+        env:
+          FIREBASE_DEPLOY_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          REHEARSAL_RUN: ${{ inputs.prod_rehearsal_run_id }}
+          WORKER_RUN: ${{ inputs.prod_worker_run_id }}
+          OBSERVER_RUN: ${{ inputs.prod_worker_observer_run_id }}
+          DEV_ACCEPT_RUN: ${{ inputs.dev_accept_run_id }}
+          PHASE: ${{ inputs.direct_firebase_phase }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$REHEARSAL_RUN" =~ ^[1-9][0-9]{0,14}$ ]]
+          [[ "$DEV_ACCEPT_RUN" =~ ^[1-9][0-9]{0,14}$ ]]
+          [[ "$WORKER_RUN" =~ ^[1-9][0-9]{0,14}$ ]]
+          [[ "$OBSERVER_RUN" =~ ^[1-9][0-9]{0,14}$ ]]
+          test "$(git hash-object scripts/prepare-web-prod-direct.mjs)" = '6601960a4bf983ffba69dff5765d23068c5302af'
+          test "$(git hash-object scripts/verify-web-firebase-prod-transition.mjs)" = '17246d8df491fa4614e8cc72caf5a531f0b5878a'
+          test "$FIREBASE_PROJECT_ID" = "roteiva-web-prod"
+          [[ "$FIREBASE_DEPLOY_ACCOUNT" == *@roteiva-web-prod.iam.gserviceaccount.com ]]
+      - name: Rebuild exact private revision without destination credentials
+        id: bundle
+        env:
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          REHEARSAL_RUN_ID: ${{ inputs.prod_rehearsal_run_id }}
+          ROTEIVA_WEB_PUBLIC_BUILD_CONFIG: ${{ secrets.ROTEIVA_WEB_PROD_PUBLIC_BUILD_CONFIG }}
+          RELEASE_PROVIDER: firebase
+          CONFIRMATION: ${{ inputs.confirmation }}
+          HOSTED_PROD_RUN: ${{ inputs.prod_hosted_rehearsal_run_id }}
+          RELEASE_PROFILE: active-mcp-candidate
+          REVIEWED_PROD_CORE: bccb39e508a347f2a609ce158d8f0b069d5319cba0f997d48ea3ac081033711e
+          GH_TOKEN: ${{ github.token }}
+          DEV_ACCEPT_RUN: ${{ inputs.dev_accept_run_id }}
+          WORKER_PROD_RUN: ${{ inputs.prod_worker_run_id }}
+        run: node scripts/prepare-web-prod-direct.mjs --prepare-protected-prod
+      - name: Rehash trusted Firebase stage and seal exact bytes before OIDC
+        env:
+          STAGE: ${{ steps.bundle.outputs.stage_path }}
+          EXPECTED_CORE: ${{ steps.bundle.outputs.core_sha256 }}
+        run: node scripts/guard-web-firebase-stage.mjs seal "$STAGE" "$RUNNER_TEMP/web-firebase-receipt.json"
+      - name: Recheck fresh independent Cloudflare PROD proof immediately before provider authentication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEV_ACCEPT_RUN: ${{ inputs.dev_accept_run_id }}
+          WORKER_PROD_RUN: ${{ inputs.prod_worker_run_id }}
+          PROD_OBSERVATION_RUN: ${{ inputs.prod_worker_observer_run_id }}
+          EXPECTED_CORE: ${{ steps.bundle.outputs.core_sha256 }}
+        run: node scripts/verify-firebase-prod-observation.mjs
+      - name: Install trusted locked Firebase tools prior to authentication
+        if: inputs.direct_firebase_phase == 'publish-rules' || inputs.direct_firebase_phase == 'publish-hosting'
+        working-directory: tooling/firebase-deploy
+        run: npm ci --ignore-scripts --no-audit --no-fund --registry https://registry.npmjs.org
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: identity
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.FIREBASE_PROJECT_ID }}
+          token_format: access_token
+          access_token_lifetime: 600s
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+          create_credentials_file: ${{ inputs.direct_firebase_phase == 'publish-rules' || inputs.direct_firebase_phase == 'publish-hosting' }}
+          export_environment_variables: ${{ inputs.direct_firebase_phase == 'publish-rules' || inputs.direct_firebase_phase == 'publish-hosting' }}
+      - name: Verify the existing workload identity is scoped to this Firebase project
+        env:
+          ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
+          TARGET: production
+        run: node scripts/verify-direct-firebase-identity.mjs
+      - name: Verify exact PROD Firestore and canonical Hosting baseline without writes
+        if: inputs.direct_firebase_phase == 'verify-prod-ready'
+        env:
+          ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
+          STAGE: ${{ steps.bundle.outputs.stage_path }}
+          EXPECTED_CORE: ${{ steps.bundle.outputs.core_sha256 }}
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/web-firebase-receipt.json"
+          baseline="$RUNNER_TEMP/web-firebase-hosting-baseline.json"
+          node scripts/guard-web-firebase-stage.mjs recheck "$STAGE" "$receipt"
+          node scripts/prepare-web-firebase-indexes.mjs verify-all "$STAGE" "$receipt"
+          node scripts/guard-web-firebase-stage.mjs hosting-baseline "$STAGE" "$receipt" "$baseline"
+      - name: Prepare only missing reviewed Firestore indexes
+        if: inputs.direct_firebase_phase == 'prepare-index'
+        env:
+          ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
+          STAGE: ${{ steps.bundle.outputs.stage_path }}
+          EXPECTED_CORE: ${{ steps.bundle.outputs.core_sha256 }}
+        run: |
+          set -euo pipefail
+          node scripts/guard-web-firebase-stage.mjs recheck "$STAGE" "$RUNNER_TEMP/web-firebase-receipt.json"
+          node scripts/prepare-web-firebase-indexes.mjs prepare-index "$STAGE" "$RUNNER_TEMP/web-firebase-receipt.json"
+      - name: Publish rules only when all expected indexes are ready, then verify exact rules
+        if: inputs.direct_firebase_phase == 'publish-rules'
+        env:
+          ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
+          STAGE: ${{ steps.bundle.outputs.stage_path }}
+          EXPECTED_CORE: ${{ steps.bundle.outputs.core_sha256 }}
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/web-firebase-receipt.json"
+          node scripts/guard-web-firebase-stage.mjs recheck "$STAGE" "$receipt"
+          node scripts/prepare-web-firebase-indexes.mjs inspect-index "$STAGE" "$receipt"
+          convergence=0
+          node scripts/prepare-web-firebase-indexes.mjs verify-all "$STAGE" "$receipt" || convergence=$?
+          if [ "$convergence" = 0 ]; then
+            echo 'The reviewed Firebase PROD rules and indexes are already live; no write is required.'
+            exit 0
+          fi
+          test "$convergence" = 2
+          config="$STAGE/firebase.controller.json"
+          node scripts/guard-web-firebase-stage.mjs rules "$STAGE" "$receipt" "$config"
+          trap 'rm -f -- "$config"' EXIT
+          "$GITHUB_WORKSPACE/tooling/firebase-deploy/node_modules/.bin/firebase" deploy --config "$config" \
+            --only firestore:rules --project roteiva-web-prod --non-interactive >"$RUNNER_TEMP/web-firebase-command.log" 2>&1 || \
+            { echo 'Firebase rules command did not complete; check provider state before retry'; exit 1; }
+          rm -f -- "$config"
+          node scripts/guard-web-firebase-stage.mjs recheck "$STAGE" "$receipt"
+          node scripts/prepare-web-firebase-indexes.mjs verify-all "$STAGE" "$receipt"
+      - name: Publish only canonical PROD app Hosting and verify exact live app bytes
+        if: inputs.direct_firebase_phase == 'publish-hosting'
+        env:
+          ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
+          STAGE: ${{ steps.bundle.outputs.stage_path }}
+          EXPECTED_CORE: ${{ steps.bundle.outputs.core_sha256 }}
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/web-firebase-receipt.json"
+          node scripts/guard-web-firebase-stage.mjs recheck "$STAGE" "$receipt"
+          node scripts/prepare-web-firebase-indexes.mjs verify-all "$STAGE" "$receipt"
+          scratch="$(mktemp -d "$RUNNER_TEMP/web-firebase-hosting-XXXXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          baseline="$RUNNER_TEMP/web-firebase-hosting-baseline.json"
+          node scripts/guard-web-firebase-stage.mjs prepare-hosting-copy "$STAGE" "$receipt" "$scratch"
+          node scripts/guard-web-firebase-stage.mjs hosting-baseline "$STAGE" "$receipt" "$baseline"
+          node scripts/guard-web-firebase-stage.mjs verify-hosting-copy "$STAGE" "$receipt" "$scratch"
+          hosting_digest="$(node --input-type=module -e 'import {readFileSync} from "node:fs";const r=JSON.parse(readFileSync(process.argv[1],"utf8"));console.log(r.hostingDigest);' "$receipt")"
+          [[ "$hosting_digest" =~ ^[a-f0-9]{64}$ ]]
+          "$GITHUB_WORKSPACE/tooling/firebase-deploy/node_modules/.bin/firebase" deploy --config "$scratch/firebase.controller.json" \
+            --only hosting:roteiva-web-prod --project roteiva-web-prod --non-interactive \
+            --message "roteiva-web-prod $RELEASE_SHA $EXPECTED_CORE $hosting_digest" >"$RUNNER_TEMP/web-firebase-command.log" 2>&1 || \
+            { echo 'Firebase Hosting command did not complete; check provider state before retry'; exit 1; }
+          node scripts/guard-web-firebase-stage.mjs verify-hosting-copy "$STAGE" "$receipt" "$scratch"
+          # Cache propagation can lag. Retry only the readback, never the write.
+          for wait_seconds in 0 3 6 12; do
+            sleep "$wait_seconds"
+            if node scripts/guard-web-firebase-stage.mjs hosting-postflight "$STAGE" "$receipt" "$baseline"; then
+              node --input-type=module -e 'import {readFileSync} from "node:fs"; const r=JSON.parse(readFileSync(process.argv[1],"utf8")); console.log("ROTEIVA_WEB_FIREBASE_PROD_V1",r.sourceSha,r.core,r.firebaseDigest);' "$receipt"
+              exit 0
+            fi
+          done
+          echo 'Hosting write may exist but exact live bytes and release were not verified; do not mark release successful' >&2
+          exit 1
+      - name: Remove private sealed stage and temporary logs
+        if: always()
+        env:
+          STAGE: ${{ steps.bundle.outputs.stage_path }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$STAGE" ]]; then
+            [[ "$STAGE" == "$RUNNER_TEMP"/web-direct-prod-rehearsal-*/sealed-prod-stage && -d "$STAGE" && ! -L "$STAGE" ]]
+            rm -rf -- "$STAGE"
+          fi
+          rm -f -- "$RUNNER_TEMP/web-firebase-receipt.json" "$RUNNER_TEMP/web-firebase-command.log" "$RUNNER_TEMP/web-firebase-hosting-baseline.json"
