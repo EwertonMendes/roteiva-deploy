@@ -8,6 +8,7 @@ on:
       - 'scripts/guard-web-firebase-stage*'
       - 'scripts/prepare-web-firebase-indexes.mjs'
       - 'scripts/require-web-dev-worker.mjs'
+      - 'scripts/verify-direct-firebase-identity.mjs'
   workflow_dispatch:
     inputs:
       operation:
@@ -140,7 +141,7 @@ jobs:
           ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
           TARGET: development
-        run: node scripts/verify-firebase-identity.mjs
+        run: node scripts/verify-direct-firebase-identity.mjs
 
   firebase-dev:
     name: Verify or publish only Firebase DEV
@@ -216,7 +217,7 @@ jobs:
         env:
           ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
           TARGET: development
-        run: node scripts/verify-firebase-identity.mjs
+        run: node scripts/verify-direct-firebase-identity.mjs
       - name: Prepare only missing reviewed Firestore indexes
         if: inputs.operation == 'prepare-index'
         env:
