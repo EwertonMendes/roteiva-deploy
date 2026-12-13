@@ -1080,7 +1080,7 @@ jobs:
           [[ "$WORKER_RUN" =~ ^[1-9][0-9]{0,14}$ ]]
           [[ "$OBSERVER_RUN" =~ ^[1-9][0-9]{0,14}$ ]]
           test "$(git hash-object scripts/prepare-web-prod-direct.mjs)" = '6601960a4bf983ffba69dff5765d23068c5302af'
-          test "$(git hash-object scripts/verify-web-firebase-prod-transition.mjs)" = '17246d8df491fa4614e8cc72caf5a531f0b5878a'
+          test "$(git hash-object scripts/verify-web-firebase-prod-transition.mjs)" = 'fd09ab81c62bca8b25f4e553212d25d9d524a40e'
           test "$FIREBASE_PROJECT_ID" = "roteiva-web-prod"
           [[ "$FIREBASE_DEPLOY_ACCOUNT" == *@roteiva-web-prod.iam.gserviceaccount.com ]]
       - name: Rebuild exact private revision without destination credentials
@@ -1097,6 +1097,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DEV_ACCEPT_RUN: ${{ inputs.dev_accept_run_id }}
           WORKER_PROD_RUN: ${{ inputs.prod_worker_run_id }}
+          PROD_OBSERVATION_RUN: ${{ inputs.prod_worker_observer_run_id }}
         run: node scripts/prepare-web-prod-direct.mjs --prepare-protected-prod
       - name: Rehash trusted Firebase stage and seal exact bytes before OIDC
         env:

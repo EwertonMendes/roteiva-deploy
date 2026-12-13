@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { verifiedDevAcceptance, verifiedProdWorker } from './verify-web-firebase-prod-transition.mjs';
+import { RECOVERED_WORKER, verifiedDevAcceptance, verifiedProdWorker } from './verify-web-firebase-prod-transition.mjs';
 
 const repo = 'EwertonMendes/roteiva-deploy', repositoryId=1469367994, ownerId=33728924;
 const workflowFile='web-cloudflare-prod-live-readback.yml';
-const observerWorkflowBlob='f774b959e8ddfd33346f1fa428e88e0d68bb382c';
+const observerWorkflowBlob='b6aa9f526a7381e1fb71528518a589f4b34d8a8f';
 const observerJob='Read active Cloudflare Web PROD release (no writes)';
 const observerGate='Verify exact live PROD Worker version and approved D1 ledger without writes';
 const publisherFile='web-cloudflare-direct-prod.yml';
@@ -14,19 +14,26 @@ const idPattern=/^[1-9][0-9]{0,14}$/;
 const sha=/^[a-f0-9]{40}$/;
 const hex=/^[a-f0-9]{64}$/;
 
-function parse(raw){
+function parse(raw,recovered){
   assert.ok(typeof raw==='string' && Buffer.byteLength(raw)<=16*1024*1024,'Missing bounded production observation logs');
-  const prefix='ROTEIVA_WEB_CLOUDFLARE_PROD_OBSERVED_V1 ';
+  const prefix=recovered?'ROTEIVA_WEB_CLOUDFLARE_PROD_RECOVERED_V1 ':'ROTEIVA_WEB_CLOUDFLARE_PROD_OBSERVED_V1 ';
   const markers=raw.split(/\r?\n/).map(line=>line.replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z /,''))
-    .filter(line=>line.startsWith(prefix));
+    .filter(line=>/^ROTEIVA_WEB_CLOUDFLARE_PROD_(?:OBSERVED|RECOVERED)_V1 /.test(line));
   assert.equal(markers.length,1,'Missing or duplicate direct Cloudflare PROD observation receipt');
+  assert.ok(markers[0].startsWith(prefix),'Wrong independent observation type for the original result');
   return markers[0].slice(prefix.length).split(' ');
 }
 
 export async function verifyFreshProdCloudflareObservation({api,logs,sourceSha,prodCore,workerRunId,observationRunId,
-  controllerSha,workerVersion,now=Date.now()}) {
+  controllerSha,workerVersion,historicalFailure=false,now=Date.now()}) {
   assert.ok(sha.test(sourceSha) && sha.test(controllerSha) && hex.test(prodCore) &&
     idPattern.test(workerRunId) && idPattern.test(observationRunId),'Expected exact independent production evidence');
+  if(historicalFailure) {
+    assert.equal(workerRunId,RECOVERED_WORKER.runId);
+    assert.equal(workerVersion,RECOVERED_WORKER.version);
+    assert.equal(sourceSha,RECOVERED_WORKER.source);
+    assert.equal(prodCore,RECOVERED_WORKER.core);
+  }
   const metadata=await api('/actions/workflows/'+workflowFile);
   assert.ok(metadata?.state==='active' && metadata.path==='.github/workflows/'+workflowFile &&
     Number.isSafeInteger(metadata.id),'Missing reviewed protected production observer');
@@ -51,13 +58,14 @@ export async function verifyFreshProdCloudflareObservation({api,logs,sourceSha,p
   const gate=(job.steps??[]).filter(x=>x.name===observerGate);
   assert.ok(gate.length===1 && gate[0].status==='completed' && gate[0].conclusion==='success',
     'Current PROD Worker and D1 were not independently read back');
-  const values=parse(await logs(job.id));
+  const values=parse(await logs(job.id),historicalFailure);
   assert.ok(values.length===5 && values[0]===sourceSha && values[1]===prodCore &&
     values[2]===workerRunId && values[3]===workerVersion && hex.test(values[4]),
   'Cloudflare PROD observation does not match the exact release and migration sentinel');
+  if(historicalFailure) assert.equal(values[4],'afe3604a0e078eecc17826defc90ac7a8dcab5842fee36e447e1636dac30dcf9','Recovered live D1 inventory differs from approved baseline');
   const runs=await api('/actions/workflows/'+publisherFile+'/runs?branch=master&event=workflow_dispatch&per_page=10');
   const latest=runs.workflow_runs?.[0];
-  assert.ok(latest?.id===Number(workerRunId) && latest.conclusion==='success' &&
+  assert.ok(latest?.id===Number(workerRunId) && latest.conclusion===(historicalFailure?'failure':'success') && (!historicalFailure || (latest.run_attempt===1 && latest.head_sha===RECOVERED_WORKER.controller)) &&
     Date.parse(latest.updated_at)<=completed,'Cloudflare writer state changed after this observation; do not publish Firebase');
   const after=await api(path);
   assert.ok(after.run_attempt===observed.run_attempt && after.conclusion==='success',
@@ -85,8 +93,8 @@ async function main(){
   };
   const base={api,logs,sourceSha,controllerSha};
   await verifiedDevAcceptance({...base,acceptRunId});
-  const prod=await verifiedProdWorker({...base,workerRunId,prodCore});
-  await verifyFreshProdCloudflareObservation({...base,prodCore,workerRunId,observationRunId,workerVersion:prod.version});
+  const prod=await verifiedProdWorker({...base,workerRunId,prodCore,allowHistoricalFailure:true});
+  await verifyFreshProdCloudflareObservation({...base,prodCore,workerRunId,observationRunId,workerVersion:prod.version,historicalFailure:prod.historicalFailure});
   console.log('Verified fresh independent Cloudflare PROD Worker and D1 readback and authenticated DEV acceptance.');
 }
 

@@ -91,7 +91,13 @@ export async function gateProtectedProd(env=process.env,{provider='cloudflare'}=
   await verifiedDevAcceptance({api:read,logs,acceptRunId:env.DEV_ACCEPT_RUN,sourceSha:PROD_SHA,controllerSha:env.GITHUB_SHA});
   if(provider==='firebase'){
     assert.match(env.WORKER_PROD_RUN??'',RUN,'Enter exact reviewed production Worker receipt run');
-    await verifiedProdWorker({api:read,logs,workerRunId:env.WORKER_PROD_RUN,sourceSha:PROD_SHA,prodCore:PROD_CORE,controllerSha:env.GITHUB_SHA});
+    const base={api:read,logs,workerRunId:env.WORKER_PROD_RUN,sourceSha:PROD_SHA,prodCore:PROD_CORE,controllerSha:env.GITHUB_SHA};
+    const prod=await verifiedProdWorker({...base,allowHistoricalFailure:true});
+    if(prod.historicalFailure){
+      const {verifyFreshProdCloudflareObservation}=await import('./verify-firebase-prod-observation.mjs');
+      await verifyFreshProdCloudflareObservation({...base,workerVersion:prod.version,
+        observationRunId:env.PROD_OBSERVATION_RUN,historicalFailure:true});
+    }
   }
   await current();
   return true;

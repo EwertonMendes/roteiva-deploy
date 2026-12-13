@@ -16,7 +16,7 @@ function fixture(){
   const writer={id:14,conclusion:'success',updated_at:'2026-12-13T16:59:00Z'};
   const reply={
     '/actions/workflows/web-cloudflare-prod-live-readback.yml':{id:20,path:'.github/workflows/web-cloudflare-prod-live-readback.yml',state:'active'},
-    ['/contents/.github/workflows/web-cloudflare-prod-live-readback.yml?ref='+controllerSha]:{sha:'f774b959e8ddfd33346f1fa428e88e0d68bb382c'},
+    ['/contents/.github/workflows/web-cloudflare-prod-live-readback.yml?ref='+controllerSha]:{sha:'b6aa9f526a7381e1fb71528518a589f4b34d8a8f'},
     '/actions/runs/15':run,'/actions/runs/15/attempts/1/jobs?per_page=25':{jobs:[job]},
     '/actions/workflows/web-cloudflare-direct-prod.yml/runs?branch=master&event=workflow_dispatch&per_page=10':{workflow_runs:[writer]},
   };
@@ -62,4 +62,23 @@ test('direct Firebase PROD workflow requires manual exact inputs, fresh proof an
   assert.match(write,/if \[ "\$decision" = already-live \]; then/);
   assert.match(write,/--only hosting:roteiva-web-prod --project roteiva-web-prod/);
   assert.doesNotMatch(write,/--force|CLOUDFLARE_API_TOKEN|upload-artifact|hosting:roteiva-site/);
+});
+
+import { RECOVERED_WORKER } from './verify-web-firebase-prod-transition.mjs';
+
+test('recovery requires the exact failed writer, new marker, immutable ledger, and freshest same-revision observation',async()=>{
+  const f=fixture(), pin=RECOVERED_WORKER;
+  const digest='afe3604a0e078eecc17826defc90ac7a8dcab5842fee36e447e1636dac30dcf9';
+  Object.assign(f.writer,{id:Number(pin.runId),head_sha:pin.controller,run_attempt:1,conclusion:'failure'});
+  const fields=[pin.source,pin.core,pin.runId,pin.version,digest].join(' ');
+  const marker='ROTEIVA_WEB_CLOUDFLARE_PROD_RECOVERED_V1 '+fields;
+  const input={...f.input,sourceSha:pin.source,prodCore:pin.core,workerRunId:pin.runId,workerVersion:pin.version,
+    historicalFailure:true,logs:async()=>marker};
+  assert.deepEqual(await verifyFreshProdCloudflareObservation(input),{workerVersion:pin.version,ledgerDigest:digest});
+  await assert.rejects(verifyFreshProdCloudflareObservation({...input,historicalFailure:false}),/Wrong independent observation type/);
+  await assert.rejects(verifyFreshProdCloudflareObservation({...input,logs:async()=> 'ROTEIVA_WEB_CLOUDFLARE_PROD_OBSERVED_V1 '+fields}),/Wrong independent observation type/);
+  await assert.rejects(verifyFreshProdCloudflareObservation({...input,logs:async()=>marker.replace(digest,'9'.repeat(64))}),/inventory differs/);
+  await assert.rejects(verifyFreshProdCloudflareObservation({...input,now:input.now+900_000}),/too old/);
+  f.writer.run_attempt=2;
+  await assert.rejects(verifyFreshProdCloudflareObservation(input),/state changed/);
 });
