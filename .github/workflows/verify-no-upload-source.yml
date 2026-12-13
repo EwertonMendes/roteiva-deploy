@@ -1,13 +1,19 @@
-name: DEV no-upload source verification (dry run)
+name: Web no-upload source verification (dry run)
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: Build target to check, never deployed
+        type: choice
+        options: [dev, prod]
+        default: dev
+        required: true
       sha:
         description: Exact tested current private Web master SHA
         required: true
         type: string
       rehearsal_run_id:
-        description: Successful private DEV no-upload rehearsal run ID
+        description: Successful private no-upload rehearsal run ID
         required: true
         type: string
 permissions:
@@ -40,12 +46,14 @@ jobs:
         shell: bash
         env:
           SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          RELEASE_TARGET: ${{ inputs.target }}
           RELEASE_SHA: ${{ inputs.sha }}
           REHEARSAL_RUN_ID: ${{ inputs.rehearsal_run_id }}
         run: |
           set -euo pipefail
           receipt="$(node scripts/verify-no-upload-source.mjs)"
           source_sha="$(jq -er --arg sha "$RELEASE_SHA" '.SHA | select(. == $sha)' <<<"$receipt")"
+          jq -e --arg target "$RELEASE_TARGET" '.target == $target' <<<"$receipt" >/dev/null
           core_sha256="$(jq -er '.coreSha256 | select(test("^[a-f0-9]{64}$"))' <<<"$receipt")"
           printf 'source_sha=%s\ncore_sha256=%s\n' "$source_sha" "$core_sha256" >> "$GITHUB_OUTPUT"
-          printf 'Verified DEV rehearsal only (not deployed). SHA: %s, digest: %s\n' "$source_sha" "$core_sha256" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Verified %s rehearsal only (not deployed). SHA: %s, digest: %s\n' "$RELEASE_TARGET" "$source_sha" "$core_sha256" >> "$GITHUB_STEP_SUMMARY"
