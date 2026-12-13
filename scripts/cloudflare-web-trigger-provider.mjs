@@ -28,7 +28,7 @@ export function createTriggerProvider({input,approvedDigest,token,request=fetch}
   const data=await res.json();assert.equal(data.success,true,'Trigger provider did not acknowledge request');
   if(method==='PUT')return;
   if(Array.isArray(data.result)&&data.result_info){
-   const i=data.result_info;assert.ok((i.total_pages??1)<=1&&(i.total_count??data.result.length)===data.result.length,
+   const i=data.result_info;assert.ok((i.total_pages??1)<=1&&(i.count??data.result.length)===data.result.length && (path.includes('/queues?name=') || (i.total_count??data.result.length)===data.result.length),
     'Incomplete provider inventory');
   }
   return data.result;

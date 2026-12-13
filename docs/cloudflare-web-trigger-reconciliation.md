@@ -1,37 +1,25 @@
-# Cloudflare trigger reconciliation (draft, not enabled)
+# Protected Cloudflare trigger reconciliation
 
-This first change is an offline-tested reconciliation core, not a publish path.
-It must not be wired directly to checkout code from a PR. It accepts a frozen
-reviewed baseline and desired state, calculates a deterministic plan digest,
-and requires reauthorization and authoritative provider readback between writes.
-The controller must be the exclusive ordinary writer to the managed resources;
-an Actions mutex does not prevent a simultaneous dashboard/API change.
+This workflow is a separate infrastructure stage sharing the Web release mutex.
+It does not change normal Web releases, Firebase, DNS, Worker versions, D1 or
+storage. It does not upload or download build artifacts.
 
-Supported here: full-list cron edits, updates to existing Worker consumer
-settings with unchanged IDs and dead-letter destination, and exact path
-changes to already-managed routes. The typed HTTP adapter is covered by fake-provider tests. No DNS/domain
-change, new resource creation, bind/unbind, deletion, or production dispatch
-is enabled in this draft. The existing release and Firebase/D1 pipelines are untouched.
+A workflow dispatch takes a reviewed descriptor from
+`infra/approved/cloudflare-triggers/<plan_id>.json`. The descriptor contains
+schema 1, an exact reviewed source master SHA, its Wrangler file SHA-256, and
+the before/desired states by environment. The existing CI owner and source
+admission are rechecked after protected approval and before each write.
+The plan prints its digest without Cloudflare credentials; the provider stage
+must reproduce the same digest. The no-op verification stage cannot write.
+Production uses the existing approval gate and accepts only no-change
+verification at this stage. DEV apply defaults off. A skipped requested
+verification/apply is a workflow failure, not a successful deployment.
 
-Before activation:
-
-- Bind a controller-owned descriptor to the approved source/config and exact
-  CI run; authenticate the immediate provider baseline using pinned environment
-  IDs. Keep validation without infrastructure credentials. Writers use existing
-  environment approval, a shared environment mutex, and explicit targets.
-- Validate the Cloudflare adapter with signed-in readbacks and protected credentials. Compare the complete
-  cron list; preserve fields of Worker queue consumers the plan does not own;
-  check routes against the authoritative zone, including overlapping patterns.
-- Add explicit lifecycle support for new queues and new routes, separate from
-  updates. Use exact absence/identity preconditions and never drop a queue with
-  messages or retarget unrelated traffic.
-- Sequence resource preparation before Worker promotion where required, and
-  route/consumer/cron activation afterward. Retain verified Firestore and D1
-  ordering. A failed stage must prevent the final release receipt. Report partial
-  state without blindly retrying or rolling back changes to persisted data.
-- Verify against disposable DEV Worker and queues; prove that route adoption
-  and an isolated route change can be tested without touching production DNS.
-  The production zone is not owned by the DEV account. Do not grant the DEV job
-  cross-environment zone access to get a green test.
-
-No build artifact, bucket or approval changes are required by the model.
+Scope: full cron-list edits and settings for existing, exact queue consumers.
+The generic adapter also handles updates to reviewed exact existing routes, but
+the application workflow has no DEV DNS zone and does not authorize production
+mutations in this version. Queue creation, route creation, producer binding
+publication and canonical release admission are not implemented by this workflow.
+No automated deletion, cross-account zone access or traffic cutover is allowed.
+A partial or uncertain write stops the pipeline; inspect live state before a
+new reviewed plan. Do not re-run blindly.
