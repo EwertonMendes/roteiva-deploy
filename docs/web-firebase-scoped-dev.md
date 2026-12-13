@@ -1,6 +1,6 @@
 # Scoped Firebase DEV Hosting release contract
 
-This draft has no active workflow or provider credential path. Its caller must be
+The canonical job is default-off and relies on exact independent observer workflow bytes. Its caller must be
 an explicitly owner-dispatched, default-off job in the existing canonical
 `firebase-release.yml` and `firebase-development` environment. No additional
 approval gate, workload identity scope, billing, or storage is needed.
@@ -33,7 +33,4 @@ approval gate, workload identity scope, billing, or storage is needed.
    unchanged. Keep the scoped old Hosting version and separate Cloudflare
    rollback version if recovery is needed.
 
-Status while this draft is reviewed: no canonical workflow operation or CLI
-adapter is wired until the scoped Cloudflare readback contract is reviewed and
-the Firebase-only hosted reconstruction can consume the newly reviewed
-master proof. The exact `#352` benchmark passed but is never a deployment receipt.
+Default-off. Without the exact reviewed Cloudflare observer, the pre-WIF rebuild fails closed. Provider side effects are forbidden during review. The actual #352 benchmark passed but is never a deployment receipt.

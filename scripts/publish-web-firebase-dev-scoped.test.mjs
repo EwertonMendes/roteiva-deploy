@@ -47,3 +47,24 @@ test('on ambiguous Hosting outcome stops after one attempted provider write',asy
   await assert.rejects(withVerifiedScopedFirebaseDevHosting({...f.args,verifyHttp:async()=>{throw Error('not active');}}),/do not retry publication/);
   assert.equal(f.events.filter(x=>x==='write').length,1);
 });
+
+
+test('canonical scoped DEV route reuses WIF only after exact isolated scope and never writes Firestore',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const y=readFileSync(new URL('../.github/workflows/firebase-release.yml',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+  const i=y.indexOf('\n  direct-firebase-dev-scoped:\n'),j=y.indexOf('\n  direct-firebase-dev:\n',i);
+  assert.ok(i>0&&j>i);
+  const job=y.slice(i,j);
+  assert.match(job,/inputs\.operation == 'direct-firebase-dev-scoped' && inputs\.target == 'development'/);
+  assert.match(job,/github\.actor_id == '33728924'[\s\S]+github\.triggering_actor == 'EwertonMendes'/);
+  assert.match(job,/environment: firebase-development/);
+  assert.match(job,/ROTEIVA_WEB_SCOPED_FIREBASE_DEV_ENABLED == 'true'/);
+  assert.ok(job.indexOf('run-web-firebase-dev-scoped.mjs prepare')<job.indexOf('google-github-actions/auth'));
+  assert.ok(job.indexOf('Install locked controller Firebase CLI before WIF')<job.indexOf('google-github-actions/auth'));
+  assert.doesNotMatch(job,/firebase-production|CONSOLE_LOGIN|CLOUDFLARE_API_TOKEN|upload-artifact|--only firestore/);
+  const cli=readFileSync(new URL('./run-web-firebase-dev-scoped.mjs',import.meta.url),'utf8');
+  assert.match(cli,/verifyScopedDevCloudflareObservation/);
+  assert.match(cli,/d215b7dc550b1b33876c157f9d6fa358a8c2b5eb/);
+  assert.match(cli,/'--only','hosting:roteiva-web-dev'/);
+  assert.doesNotMatch(cli,/--only.*firestore|firebase-production|upload-artifact/);
+});
