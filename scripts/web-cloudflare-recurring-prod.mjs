@@ -6,6 +6,20 @@ const hash=/^[a-f0-9]{64}$/;
 const id=/^[1-9][0-9]{0,14}$/;
 const deploymentUrl='https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT+'/workers/scripts/'+APP+'/deployments';
 
+const allowedRoot=new Set(['name','main','compatibility_date','compatibility_flags','workers_dev','preview_urls','env']);
+const allowedProd=new Set(['name','workers_dev','preview_urls','account_id','vars','triggers','queues','r2_buckets','d1_databases',
+ 'send_email','observability','ratelimits','services','kv_namespaces']);
+export function credentialedAppConfig(config){
+ assert.ok(config&&Object.keys(config).every(key=>allowedRoot.has(key)),'Unknown main Worker upload configuration field');
+ const prod=config.env?.prod;
+ assert.ok(prod&&Object.keys(prod).every(key=>allowedProd.has(key)),'Unknown PROD Worker upload configuration field');
+ assert.equal(config.main,'worker.js');
+ assert.equal(prod.name,APP);
+ assert.equal(prod.account_id,ACCOUNT);
+ // Never present non-production settings, dynamic build, asset discovery,
+ // plugin/hooks, or other environment declarations to the credentialed CLI.
+ return {...structuredClone(config),env:{prod:structuredClone(prod)}};
+}
 export function recurringProdMessage(sourceSha,aggregateCore){
  assert.match(sourceSha,sha);assert.match(aggregateCore,hash);
  return 'roteiva-web-prod '+sourceSha+' '+aggregateCore;
