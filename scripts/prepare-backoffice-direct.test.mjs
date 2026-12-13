@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
-import {readBuild, releaseBindings, selectDirectDev, verifySourceRun} from './prepare-backoffice-direct.mjs';
+import {readBuild, releaseBindings, selectDirectDev, validateRegistryLock, verifySourceRun} from './prepare-backoffice-direct.mjs';
 import {needsPublication} from './select-backoffice-dev.mjs';
 
 const sha = 'a'.repeat(40);
@@ -91,4 +91,12 @@ test('rejects symlink and mismatched manifest before copy',()=>{
     writeFileSync(join(dir,'manifest.json'),JSON.stringify({source:repository.full_name,sourceRepositoryId:repository.id,sourceSha:other,target:'dev',files:[]}));
     assert.throws(()=>readBuild(dir,{target:'dev',sha}),/Manifest identity mismatch/);
   }finally{rmSync(dir,{force:true,recursive:true})}
+});
+test('dependency install accepts only integrity-pinned HTTPS npm registry files',()=>{
+  const entry={resolved:'https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz',integrity:'sha512-YQ=='};
+  const lock=(e)=>({lockfileVersion:3,packages:{'':{},'node_modules/pkg':e}});
+  assert.doesNotThrow(()=>validateRegistryLock(lock(entry)));
+  for(const bad of [{...entry,resolved:'https://other.test/pkg.tgz'},{...entry,integrity:'no'},
+    {...entry,link:true},{...entry,resolved:'https://name:secret@registry.npmjs.org/pkg.tgz'}])
+    assert.throws(()=>validateRegistryLock(lock(bad)),/integrity-pinned/);
 });
