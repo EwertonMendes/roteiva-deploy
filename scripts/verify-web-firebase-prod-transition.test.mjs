@@ -19,11 +19,11 @@ function fixture(){
   record(11,'web-dev-direct-acceptance.yml','Authenticated Web DEV acceptance',
     'Record owner acceptance only after the live exact Worker and Hosting checks',
     ['ROTEIVA_WEB_DEV_ACCEPTED_V1',sourceSha,dev,'12',version].join(' '));
-  record(12,'web-firebase-direct-dev.yml','Verify or publish only Firebase DEV',
+  record(12,'firebase-release.yml','Publish exact Firebase DEV from isolated stage (trusted WIF)',
     'Publish only the canonical DEV Hosting site, then verify app and Storybook bytes',
     ['ROTEIVA_WEB_FIREBASE_DEV_V1',sourceSha,dev,digest].join(' '));
   record(13,'web-cloudflare-direct-prod.yml','Publish sealed Cloudflare Web PROD',
-    'Verify exact live Cloudflare PROD version and Worker health',
+    'Verify approved D1 ledger, exact live Cloudflare PROD version and Worker health',
     ['ROTEIVA_WEB_CLOUDFLARE_PROD_V1',sourceSha,prodCore,version].join(' '));
   return {sourceSha,controllerSha,dev,prodCore,digest,version,methods,jobLogs,
     input:{api:async p=>{assert.ok(methods[p]);return methods[p];},logs:async id=>jobLogs[id],sourceSha,controllerSha}};
