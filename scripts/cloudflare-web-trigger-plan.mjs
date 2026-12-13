@@ -28,7 +28,7 @@ const queue=(n,target)=>{
 };
 const pattern=p=>{
  // Route changes are path-scoped; domains, wildcard hosts and DNS are not enrolled.
- assert.match(p??'',/^[a-z0-9][a-z0-9.-]*\.roteiva\.com\/[A-Za-z0-9][A-Za-z0-9_/-]*\*?$/);
+ assert.match(p??'',/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+\/[A-Za-z0-9][A-Za-z0-9_/-]*\*?$/);
  assert.ok(!p.includes('//')&&!p.includes('..'));return p;
 };
 function canon(x,{target,zone}){
@@ -61,7 +61,8 @@ export function planReviewedTriggerChanges(input){
  keys(input,['target','zone','sourceSha','controllerSha','before','wanted']);
  const {target,zone,sourceSha,controllerSha}=input;
  assert.ok(Object.hasOwn(TARGETS,target));
- assert.match(zone??'',HEX);assert.match(sourceSha??'',SHA);assert.match(controllerSha??'',SHA);
+ if(zone===null)assert.ok(input.before.routes?.length===0&&input.wanted.routes?.length===0,'Routes need a reviewed zone');else assert.match(zone??'',HEX);
+ assert.match(sourceSha??'',SHA);assert.match(controllerSha??'',SHA);
  const scope={target,zone},before=canon(input.before,scope),wanted=canon(input.wanted,scope);
  assert.equal(before.worker,wanted.worker,'Worker must be deployed separately before applying triggers');
  const ops=[];
@@ -77,6 +78,7 @@ export function planReviewedTriggerChanges(input){
  for(const [i,b] of before.routes.entries()){
   const a=wanted.routes[i];
   if(b.pattern!==a.pattern){
+   assert.equal(a.pattern.split('/')[0],b.pattern.split('/')[0],'Retargeting hostnames requires a separate cutover');
    assert.ok(!before.routes.some(r=>r.id!==b.id&&r.pattern===a.pattern),'Target pattern already in use');
    ops.push({kind:'route-pattern',before:b,after:a});
   }
@@ -118,4 +120,3 @@ export async function executeReviewedTriggerPlan({input,approvedDigest,read,reau
  }
  return {schema:1,digest:p.digest,target:p.target,sourceSha:p.sourceSha,verified,actualDigest:digest(expected)};
 }
-
