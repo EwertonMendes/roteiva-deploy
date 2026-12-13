@@ -83,3 +83,25 @@ test('uncertain POST or failed canonical readback never retries and never emits 
   assert.equal(p.methods.filter(([method])=>method==='POST').length,1);
  }
 });
+
+test('a dedicated zone token never reaches account endpoints and is the only token used for route POST',async()=>{
+ const p=provider(),seen=new Set();
+ const wrapped=async(url,opts)=>{
+  const zone=new URL(url).pathname.startsWith('/client/v4/zones/');
+  assert.equal(opts.headers.Authorization,'Bearer '+(zone?'zone-only':'account-only'));
+  if(opts.method==='POST')assert.ok(zone);
+  seen.add(zone);
+  return p.request(url,opts);
+ };
+ const r=await applyExactApiRouteCreation({input,approvedDigest,token:'account-only',zoneToken:'zone-only',
+  request:wrapped,reauthorize:async v=>v});
+ assert.equal(r.route.id,newRoute.id);assert.equal(seen.size,2);
+});
+test('missing zone permission stops before writes and reports only an endpoint class and status',async()=>{
+ const p=provider();
+ const wrapped=(url,opts)=>new URL(url).pathname.endsWith('/zones/'+zone)
+  ?Promise.resolve(Response.json({message:'sensitive fixture body'},{status:403})):p.request(url,opts);
+ await assert.rejects(applyExactApiRouteCreation({input,approvedDigest,token:'fixture',request:wrapped,reauthorize:async v=>v}),
+  e=>e.message==='Canonical route read unavailable (zone metadata, HTTP 403)');
+ assert.ok(!p.methods.some(([method])=>method==='POST'));
+});

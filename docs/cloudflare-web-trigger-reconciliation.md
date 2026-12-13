@@ -42,3 +42,10 @@ DEV never gets zone permissions or falls back to PROD. The path audit and
 runtime health checks do not require DNS changes, broad routes, or a new domain.
 An Actions mutex does not protect against concurrent dashboard writes; the
 controller must be the exclusive ordinary writer for these resources.
+
+If the existing account token cannot read the reviewed zone, configure a separate
+`CLOUDFLARE_ROUTE_API_TOKEN` only in the existing protected Cloudflare production
+environment. Use the narrow zone permissions (Zone Read and Workers Routes Write)
+for `roteiva.com` only. Keep the current deployment token, its scope, and all DEV
+credentials unchanged. The zone token never reaches account API endpoints,
+the planner, compilation, DEV, or a normal application deployment.
