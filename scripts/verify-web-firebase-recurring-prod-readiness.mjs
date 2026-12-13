@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {lstatSync,readFileSync,writeFileSync,realpathSync} from 'node:fs';
+import {cpSync,lstatSync,readFileSync,writeFileSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {runIsolatedProdRepro} from './prepare-web-prod-current-master-repro.mjs';
@@ -69,7 +69,7 @@ async function main(){
  assert.equal(e.GITHUB_RUN_ATTEMPT,'1');
  assert.equal(e.FIREBASE_PROJECT_ID,project);
  const file=join(realpathSync(e.RUNNER_TEMP),'firebase-recurring-prod-readiness.json');
- if(process.argv[2]==='rebuild'){
+ if(['rebuild','rebuild-for-publish'].includes(process.argv[2])){
   const api=proofClient(e.GH_TOKEN), logs=id=>execFileSync('gh',['api','--allow-escape-sequences',
    '/repos/'+repo+'/actions/jobs/'+id+'/logs'],{encoding:'utf8',timeout:25000,maxBuffer:16*1024*1024,
     env:{PATH:e.PATH,GH_TOKEN:e.GH_TOKEN,GH_HOST:'github.com',GH_PROMPT_DISABLED:'1'},stdio:['ignore','pipe','pipe']});
@@ -80,7 +80,9 @@ async function main(){
     sourceCiJob:admission.sourceCiJob,admissionRunId:admission.controllerRunId,admissionJob:admission.admissionJob,admissionDigest:admission.digest});
    assert.equal(digest.manifestSha256,receipt.manifestSha256);
    assert.deepEqual(digest.partition,partition);
-   return selectFirebaseRebuiltPlan({stage,sourceSha,partition});
+   const plan=selectFirebaseRebuiltPlan({stage,sourceSha,partition});
+   if(process.argv[2]==='rebuild-for-publish')cpSync(stage,join(realpathSync(e.RUNNER_TEMP),'firebase-recurring-prod-stage'),{recursive:true,errorOnExist:true,force:false});
+   return plan;
   }});
   writeFileSync(file,JSON.stringify(fresh.extra),{mode:0o600,flag:'wx'});
  }else{
