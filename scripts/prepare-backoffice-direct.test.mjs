@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
-import {readBuild, releaseBindings, selectDirectDev, validateRegistryLock, verifySourceRun} from './prepare-backoffice-direct.mjs';
+import {NPM_CONFIG_FLAGS, readBuild, releaseBindings, selectDirectDev, validateRegistryLock, verifySourceRun} from './prepare-backoffice-direct.mjs';
 import {needsPublication} from './select-backoffice-dev.mjs';
 
 const sha = 'a'.repeat(40);
@@ -99,4 +100,9 @@ test('dependency install accepts only integrity-pinned HTTPS npm registry files'
   for(const bad of [{...entry,resolved:'https://other.test/pkg.tgz'},{...entry,integrity:'no'},
     {...entry,link:true},{...entry,resolved:'https://name:secret@registry.npmjs.org/pkg.tgz'}])
     assert.throws(()=>validateRegistryLock(lock(bad)),/integrity-pinned/);
+});
+
+test('npm accepts the distinct empty config paths used by Docker', {skip:process.platform==='win32'},()=>{
+  assert.equal(new Set(NPM_CONFIG_FLAGS.map(flag=>flag.split('=')[1])).size,2);
+  assert.match(execFileSync('npm',[...NPM_CONFIG_FLAGS,'--version'],{encoding:'utf8',timeout:10_000}).trim(),/^\d+\.\d+\.\d+/);
 });
