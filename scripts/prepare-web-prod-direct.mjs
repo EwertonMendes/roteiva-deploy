@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { verifyNoUploadDryReceipt, capturePrivateComparisonLog } from './verify-no-upload-source.mjs';
@@ -257,7 +257,7 @@ export function verifyProdCandidate(root, profile, verifiedRehearsalBaseline, ve
   return stage;
 }
 
-async function run(){
+async function run({protectedOutput=false}={}){
   assert.equal(process.platform,'linux','Only isolated Linux runner is supported');
   const {RUNNER_TEMP, SOURCE_READ_TOKEN, RELEASE_TARGET, RELEASE_SHA, REHEARSAL_RUN_ID, RELEASE_PROFILE:profile}=process.env;
   assert.ok(RUNNER_TEMP&&SOURCE_READ_TOKEN&&process.getuid()>0&&process.getgid()>0,'Missing trusted build host prerequisites');
@@ -275,7 +275,8 @@ async function run(){
   const dry=await verifyNoUploadDryReceipt({api,jobLogs:id=>capturePrivateComparisonLog({id,token:SOURCE_READ_TOKEN}),
     requestedSha:RELEASE_SHA,rehearsalRunId:REHEARSAL_RUN_ID,target:'prod'});
   safeStage('provenance',()=>assert.equal(dry.coreSha256,PROD_PILOT.core));
-  assert.ok(['default-parity','active-mcp-candidate'].includes(profile));
+  assert.equal(profile,'active-mcp-candidate','The reviewed source already builds the active MCP profile; inactive PROD is not allowed here.');
+  if(protectedOutput)assert.equal(process.env.REVIEWED_PROD_CORE,PROD_PILOT.core);
   let config;
   try {config=await readPublicBuildConfig(api,process.env.ROTEIVA_WEB_PUBLIC_BUILD_CONFIG);}
   catch (error) {
@@ -288,6 +289,7 @@ async function run(){
   mkdirSync(clone,{mode:0o700});
   const gitEnv={PATH:process.env.PATH,HOME:temp,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0'};
   const dockerEnv={PATH:process.env.PATH,HOME:process.env.HOME};
+  let retained=false;
   try{
     silent('git',['init','--quiet',clone],{env:gitEnv},'git init');
     const auth=Buffer.from('x-access-token:'+SOURCE_READ_TOKEN).toString('base64');
@@ -309,7 +311,7 @@ async function run(){
     rmSync(clone,{recursive:true,force:true});
     silent('docker',['pull',IMAGE],{env:dockerEnv},'approved toolchain pull');
 
-    const compile=(suffix)=>{
+    const compile=(suffix,keep=false)=>{
       const source=join(temp,'source-'+suffix), metadata=join(temp,'metadata-'+suffix),cache=join(temp,'cache-'+suffix);
       for(const path of [source,metadata,cache])mkdirSync(path,{mode:0o700});
       try {
@@ -325,21 +327,52 @@ async function run(){
         rmSync(metadata,{recursive:true,force:true});
         silent('docker',dockerArgs({...identity,kind:'compile',data:source,env:config,profile}),{env:dockerEnv},'isolated offline compile');
         const stage=safeStage('output',()=>physical(join(physical(join(source,'release-output')),'package')));
-        return verifyProdCandidate(stage,profile,dry.coreSha256);
+        const verified=verifyProdCandidate(stage,profile,dry.coreSha256);
+        if(keep){
+          assert.equal(verified.core.sha256,PROD_PILOT.core,'Unapproved active-MCP output digest');
+          const saved=join(temp,'sealed-prod-stage');
+          const transfer=(from,to)=>{
+            mkdirSync(to,{mode:0o700});
+            for(const entry of readdirSync(from)){
+              const src=join(from,entry),dst=join(to,entry);
+              const stat=lstatSync(src);
+              if(stat.isDirectory()) transfer(src,dst);
+              else writeFileSync(dst,regular(src,30_000_000),{mode:0o600,flag:'wx'});
+            }
+          };
+          transfer(stage,saved);
+          assert.deepEqual(verifyProdCandidate(saved,profile,dry.coreSha256),verified,'Stage changed during trusted copy');
+        }
+        return verified;
       }finally{for(const path of [source,metadata,cache])rmSync(path,{recursive:true,force:true});}
     };
     const first=compile('a');
-    const second=compile('b');
+    const second=compile('b',protectedOutput);
     if(second.core.sha256!==first.core.sha256||second.manifestSha256!==first.manifestSha256||
       second.files!==first.files||second.sourceSha!==first.sourceSha)
       throw new SafeStageFailure('parity',{files:second.core.files,observed:second.core.sha256,expected:first.core.sha256});
     const footer={sourceSha:first.sourceSha,profile,files:first.files,reviewedSourceBaseline:PROD_PILOT.core,
       coreSha256:first.core.sha256,independentBuilds:2,disposition:'verification-only-not-deployable'};
-    console.log('ROTEIVA_WEB_PROD_PREPARED_ONLY_V1 '+JSON.stringify(footer));
-  }finally{rmSync(temp,{recursive:true,force:true});}
+    if(!protectedOutput)console.log('ROTEIVA_WEB_PROD_PREPARED_ONLY_V1 '+JSON.stringify(footer));
+    else {
+      assert.equal(first.core.sha256,PROD_PILOT.core,'Unapproved protected active-MCP digest');
+      const stage=join(temp,'sealed-prod-stage'); assert.match(stage,/^\/[a-zA-Z0-9._/-]+$/);
+      appendFileSync(process.env.GITHUB_OUTPUT,'stage_path='+stage+'\ncore_sha256='+first.core.sha256+'\nsource_sha='+first.sourceSha+'\n');
+      retained=true;
+    }
+  }finally{if(!retained)rmSync(temp,{recursive:true,force:true});}
 
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(error=>{
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)(async()=>{
+  const protectedOutput=process.argv[2]==='--prepare-protected-prod';
+  assert.ok(process.argv.length===(protectedOutput?3:2),'Unknown production preparation mode');
+  if(protectedOutput){
+    const {gateProtectedProd}=await import('./verify-web-prod-activation-gates.mjs');
+    assert.ok(['cloudflare','firebase'].includes(process.env.RELEASE_PROVIDER));
+    await gateProtectedProd(process.env, {provider:process.env.RELEASE_PROVIDER});
+  }
+  await run({protectedOutput});
+})().catch(error=>{
   // assert.deepEqual on filesystem metadata may expose private staged paths. Emit only bounded contextual error.
   const message=error instanceof SafeStageFailure||typeof error.message==='string'&&/^Private Web [a-zA-Z -]+ failed; command output suppressed$/.test(error.message)
     || /^Source public build metadata read denied \(HTTP \d{3}\)\.$/.test(error.message)
