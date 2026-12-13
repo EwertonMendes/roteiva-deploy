@@ -44,10 +44,10 @@ on:
         options: [none, prepare-index, publish-rules, publish-hosting]
         default: none
       direct_rehearsal_run_id:
-        description: Successful exact private no-upload DEV rehearsal run for direct Firebase only.
+        description: Successful exact private DEV rehearsal (pilot) or controller DEV master partition proof (scoped).
         type: string
       direct_worker_run_id:
-        description: Successful protected exact direct Cloudflare DEV run on this controller revision.
+        description: Successful protected exact direct or scoped Cloudflare DEV run on this controller revision.
         type: string
       dev_accept_run_id:
         description: Authenticated exact DEV acceptance on current reviewed controller (direct PROD only).
@@ -63,12 +63,6 @@ on:
         type: string
       scoped_source_ci_run_id:
         description: Complete owner push CI for scoped current DEV master.
-        type: string
-      scoped_master_partition_run_id:
-        description: Exact non-PR current DEV master partition proof.
-        type: string
-      scoped_dev_worker_run_id:
-        description: Exact successful scoped Cloudflare DEV publication.
         type: string
       scoped_dev_worker_observation_run_id:
         description: Fresh independent scoped Cloudflare DEV no-write observation.
@@ -250,8 +244,8 @@ jobs:
     env:
       SCOPED_SOURCE_SHA: ${{ inputs.sha }}
       SCOPED_SOURCE_CI_RUN: ${{ inputs.scoped_source_ci_run_id }}
-      SCOPED_PARTITION_RUN: ${{ inputs.scoped_master_partition_run_id }}
-      SCOPED_WORKER_RUN: ${{ inputs.scoped_dev_worker_run_id }}
+      SCOPED_PARTITION_RUN: ${{ inputs.direct_rehearsal_run_id }}
+      SCOPED_WORKER_RUN: ${{ inputs.direct_worker_run_id }}
       SCOPED_OBSERVATION_RUN: ${{ inputs.scoped_dev_worker_observation_run_id }}
       FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
       FIREBASE_DEPLOY_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
