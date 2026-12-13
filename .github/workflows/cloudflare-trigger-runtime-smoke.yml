@@ -1,0 +1,32 @@
+name: Cloudflare trigger local runtime smoke
+on:
+  pull_request:
+    paths:
+      - 'tools/trigger-runtime-test/**'
+      - 'scripts/cloudflare-web-trigger-fixture-preflight*'
+      - '.github/workflows/cloudflare-trigger-dev-fixture-preflight.yml'
+      - '.github/workflows/cloudflare-trigger-runtime-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  workerd:
+    name: Local workerd cron and embedded queue
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.15.0'
+      - name: Test fixed-scope preflight with synthetic provider responses
+        run: node --test scripts/cloudflare-web-trigger-fixture-preflight.test.mjs
+      - name: Run isolated runtime smoke without provider credentials
+        working-directory: tools/trigger-runtime-test
+        env:
+          npm_config_cache: ${{ runner.temp }}/trigger-runtime-npm
+        run: |
+          npm install --no-save --no-audit --no-fund wrangler@4.151.1
+          node -e "if(require('miniflare/package.json').version !== '5.20261012.1-beta') process.exit(1)"
+          node cron-queue-harness.mjs
