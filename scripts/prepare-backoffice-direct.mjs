@@ -13,6 +13,7 @@ const WORKFLOW_ID = 434837842;
 const WORKFLOW_PATH = '.github/workflows/ci.yml';
 const DIRECT_CI_BLOBS = new Set(['64e3f2ca2953b1a8e99e0c5ffcb8bdaf0b69dd45']);
 const CONTROLS = '387146fb3009da5d2fca859cc63c373cc67700b981b4b9d3837440c7140012d8';
+export const NPM_CONFIG_FLAGS = Object.freeze(['--userconfig=/dev/null', '--globalconfig=/tmp/roteiva-global-empty.npmrc']);
 const IMAGE = 'node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31';
 const shaPattern = /^[a-f0-9]{40}$/;
 const numberPattern = /^[1-9][0-9]*$/;
@@ -190,7 +191,7 @@ function compile(path, receipt) {
     '--env', 'GITHUB_REPOSITORY=' + SOURCE, '--env', 'GITHUB_REPOSITORY_ID=' + SOURCE_ID, '--env', 'SOURCE_SHA=' + receipt.sha];
   const options = {env: {PATH: process.env.PATH, HOME: process.env.HOME}};
   privateRun('docker', [...common, IMAGE, 'npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund',
-    '--registry=https://registry.npmjs.org', '--userconfig=/dev/null', '--globalconfig=/dev/null'], options, 'dependency install');
+    '--registry=https://registry.npmjs.org', ...NPM_CONFIG_FLAGS], options, 'dependency install');
   const targets = receipt.target === 'prod' ? ' && node scripts/package-release.mjs prod' : '';
   privateRun('docker', [...common, '--network=none', IMAGE, 'sh', '-euc',
     'npm test && npm run build && npm run build:worker && node scripts/package-release.mjs dev' + targets], options, 'isolated build');
