@@ -5,6 +5,7 @@ import { verifiedDevAcceptance, verifiedProdWorker } from './verify-web-firebase
 
 const repo = 'EwertonMendes/roteiva-deploy', repositoryId=1469367994, ownerId=33728924;
 const workflowFile='web-cloudflare-prod-live-readback.yml';
+const observerWorkflowBlob='f774b959e8ddfd33346f1fa428e88e0d68bb382c';
 const observerJob='Read active Cloudflare Web PROD release (no writes)';
 const observerGate='Verify exact live PROD Worker version and approved D1 ledger without writes';
 const publisherFile='web-cloudflare-direct-prod.yml';
@@ -29,6 +30,8 @@ export async function verifyFreshProdCloudflareObservation({api,logs,sourceSha,p
   const metadata=await api('/actions/workflows/'+workflowFile);
   assert.ok(metadata?.state==='active' && metadata.path==='.github/workflows/'+workflowFile &&
     Number.isSafeInteger(metadata.id),'Missing reviewed protected production observer');
+  const reviewed=await api('/contents/.github/workflows/'+workflowFile+'?ref='+controllerSha);
+  assert.equal(reviewed.sha,observerWorkflowBlob,'Cloudflare PROD observer workflow changed; independent review required');
   const path='/actions/runs/'+observationRunId;
   const observed=await api(path);
   assert.ok(observed.id===Number(observationRunId) && observed.workflow_id===metadata.id &&
