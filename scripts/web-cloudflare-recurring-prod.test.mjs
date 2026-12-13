@@ -78,3 +78,25 @@ test('controller must be exact workflow/master/owner first-attempt',()=>{
    {GITHUB_ACTOR_ID:'99'},{GITHUB_WORKFLOW_REF:e.GITHUB_WORKFLOW_REF.replace('prod.yml','fake.yml')},{RELEASE_TARGET:'dev'}])
   assert.throws(()=>checkRecurringWriterContext({...e,...x}));
 });
+
+import {credentialedAppConfig} from './web-cloudflare-recurring-prod.mjs';
+import {validateRecurringWriterMarker} from './observe-web-cloudflare-recurring-prod.mjs';
+test('privileged config carries only the approved PROD section, never dynamic commands or asset paths',()=>{
+ const prod={name:'roteiva-api-prod',account_id:'836f81609b80e6b75be8e33d80c59dd5',vars:{ENVIRONMENT:'prod'}};
+ const staged={main:'worker.js',compatibility_date:'2026-10-17',env:{prod,dev:{build:{command:'synthetic-denied'}}}};
+ assert.deepEqual(credentialedAppConfig(staged).env,{prod});
+ for(const patch of [{build:{command:'synthetic-denied'}},{assets:{directory:'/internal'}},{main:'another.js'}]){
+  assert.throws(()=>credentialedAppConfig({...staged,...patch}));
+  assert.throws(()=>credentialedAppConfig({...staged,env:{prod:{...prod,...patch,name:'foreign'}}}));
+ }
+ assert.throws(()=>credentialedAppConfig({...staged,env:{prod:{...prod,build:{command:'synthetic-denied'}}}}));
+});
+test('observer binds exact recurring writer JSON; old trial identity and extra fields cannot count',()=>{
+ const expected=proof.prod;
+ const marker={schema:1,controllerSha:master,sourceSha:source,sourceCiRunId:run,target:'prod',
+  reproRunId:repro,partitionRoot:partition,aggregateCore:core,workerVersion:next};
+ assert.equal(validateRecurringWriterMarker(marker,expected),next);
+ for(const tampered of [{sourceSha:'f4d1ba0882de987ff38a9bd79253f34e54638c5b'},
+  {target:'dev'},{workerVersion:'raw'},{newField:'no'},{reproRunId:'49137130383'}])
+  assert.throws(()=>validateRecurringWriterMarker({...marker,...tampered},expected));
+});
