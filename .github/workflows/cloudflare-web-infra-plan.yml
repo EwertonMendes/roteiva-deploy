@@ -1,0 +1,52 @@
+name: Cloudflare Web infrastructure plan (no writes)
+run-name: Web Cloudflare infrastructure plan | ${{ inputs.target }}
+on:
+  workflow_dispatch:
+    inputs:
+      plan:
+        description: Exact approved controller descriptor slug
+        type: string
+        required: true
+      sha:
+        description: Current reviewed private master SHA for the infrastructure change
+        type: string
+        required: true
+      source_ci_run:
+        type: string
+        required: true
+      target:
+        type: choice
+        required: true
+        options: [dev, prod]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    name: Plan exact reviewed Cloudflare infrastructure without provider authority
+    if: >-
+      vars.ROTEIVA_WEB_CLOUDFLARE_INFRA_PLAN_ENABLED == 'true' &&
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' && github.ref == 'refs/heads/master' &&
+      github.actor_id == '33728924' && github.triggering_actor == 'EwertonMendes'
+    environment: source-read
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Test additive D1 and canonical environment boundaries without credentials
+        run: node --test scripts/cloudflare-web-infra.test.mjs
+      - name: Seal immutable additive D1 and existing-resource identity plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          INFRA_RELEASE_TARGET: ${{ inputs.target }}
+          INFRA_RELEASE_SHA: ${{ inputs.sha }}
+          INFRA_PLAN_ID: ${{ inputs.plan }}
+          INFRA_SOURCE_CI_RUN: ${{ inputs.source_ci_run }}
+        run: node scripts/cloudflare-web-infra.mjs plan
