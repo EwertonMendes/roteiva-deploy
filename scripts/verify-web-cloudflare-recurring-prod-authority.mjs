@@ -7,6 +7,7 @@ import { verifyProdReproAdmission } from './verify-web-prod-repro-admission.mjs'
 
 const controller='EwertonMendes/roteiva-deploy', source='EwertonMendes/roteiva-web';
 const writer='.github/workflows/web-cloudflare-current-master-prod.yml';
+const observerPath='.github/workflows/web-cloudflare-current-master-prod-observe.yml';
 const acceptance='.github/workflows/web-dev-scoped-acceptance.yml';
 const acceptanceBlob='82542ef635767ef35b19a3a361596642e43c24dc';
 const reproBlob='11e9a48eccc5eb9c6ec533bee0634fb298963ba1';
@@ -14,7 +15,8 @@ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const sha=/^[a-f0-9]{40}$/;
 const numeric=/^[1-9][0-9]{0,14}$/;
 
-function gh(repo,token){
+export function recurringProdProofApi(repo,token){
+ assert.ok(repo===controller||repo===source);
  assert.ok(typeof token==='string'&&token.length>0&&!/\s/.test(token));
  return async path=>{
   const r=await fetch('https://api.github.com/repos/'+repo+path,{method:'GET',redirect:'error',cache:'no-store',
@@ -22,7 +24,7 @@ function gh(repo,token){
   assert.ok(r.ok,'Protected GitHub proof read failed');return r.json();
  };
 }
-function logs(token){
+export function recurringProdProofLogs(token){
  return async id=>{
   assert.ok(Number.isSafeInteger(id)&&id>0);
   const r=spawnSync('gh',['api','--allow-escape-sequences','/repos/'+controller+'/actions/jobs/'+id+'/logs'],{
@@ -37,22 +39,23 @@ function pinLocal(path){
  return createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
 }
 
-export function checkRecurringWriterContext(e){
+export function checkRecurringWriterContext(e,{observer=false}={}){
  checkDevControllerContext(e);
  assert.equal(e.GITHUB_ACTOR,'EwertonMendes');assert.equal(e.GITHUB_RUN_ATTEMPT,'1');
- assert.equal(e.GITHUB_WORKFLOW_REF,controller+'/'+writer+'@refs/heads/master');
+ assert.equal(e.GITHUB_WORKFLOW_REF,controller+'/'+(observer?observerPath:writer)+'@refs/heads/master');
  assert.equal(e.GITHUB_WORKFLOW_SHA,e.GITHUB_SHA);assert.equal(e.EXPECTED_CONTROLLER_SHA,e.GITHUB_SHA);
  assert.equal(e.RELEASE_TARGET,'prod');
- assert.equal(e.CONFIRMATION,'PUBLICAR ROTEIVA WEB PROD PRESERVANDO MCP');
+ assert.equal(e.CONFIRMATION,observer?'OBSERVAR ROTEIVA WEB PROD SEM ALTERACOES':'PUBLICAR ROTEIVA WEB PROD PRESERVANDO MCP');
+ if(observer)assert.match(e.WRITER_RUN_ID,numeric);
  assert.match(e.SOURCE_SHA,sha);assert.match(e.PREVIOUS_PROD_WORKER,uuid);
  for(const key of ['SOURCE_CI_RUN_ID','SOURCE_CI_ATTEMPT','ADMISSION_RUN_ID','REPRO_RUN_ID','DEV_ACCEPT_RUN_ID'])
   assert.match(e[key],numeric);
  assert.equal(e.SOURCE_CI_ATTEMPT,'1');
 }
 
-export async function verifyRecurringCfProdAuthority(e=process.env){
- checkRecurringWriterContext(e);
- const api=gh(controller,e.GH_TOKEN),sourceApi=gh(source,e.SOURCE_READ_TOKEN),readLogs=logs(e.GH_TOKEN);
+export async function verifyRecurringCfProdAuthority(e=process.env,options){
+ checkRecurringWriterContext(e,options);
+ const api=recurringProdProofApi(controller,e.GH_TOKEN),sourceApi=recurringProdProofApi(source,e.SOURCE_READ_TOKEN),readLogs=recurringProdProofLogs(e.GH_TOKEN);
  const head=e.GITHUB_SHA,sourceSha=e.SOURCE_SHA;
  const current=async()=>{
   assert.equal((await api('/git/ref/heads/master')).object?.sha,head);
