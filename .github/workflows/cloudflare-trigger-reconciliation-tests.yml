@@ -1,0 +1,23 @@
+name: Cloudflare trigger reconciliation tests
+on:
+  pull_request:
+    paths:
+      - 'scripts/cloudflare-web-trigger-*'
+      - 'scripts/cloudflare-web-infra*'
+      - '.github/workflows/cloudflare-trigger-reconciliation-tests.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Verify trigger plans, exact writes and fail-closed readback
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Run offline tests without provider credentials or artifact upload
+        run: node --test scripts/cloudflare-web-trigger-plan.test.mjs scripts/cloudflare-web-trigger-provider.test.mjs scripts/cloudflare-web-infra.test.mjs scripts/web-cloudflare-dev-scoped.test.mjs

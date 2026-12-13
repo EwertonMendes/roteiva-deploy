@@ -9,9 +9,9 @@ an Actions mutex does not prevent a simultaneous dashboard/API change.
 
 Supported here: full-list cron edits, updates to existing Worker consumer
 settings with unchanged IDs and dead-letter destination, and exact path
-changes to already-managed routes. There is no HTTP transport, DNS/domain
+changes to already-managed routes. The typed HTTP adapter is covered by fake-provider tests. No DNS/domain
 change, new resource creation, bind/unbind, deletion, or production dispatch
-in this draft. The existing release and Firebase/D1 pipelines are untouched.
+is enabled in this draft. The existing release and Firebase/D1 pipelines are untouched.
 
 Before activation:
 
@@ -19,7 +19,7 @@ Before activation:
   CI run; authenticate the immediate provider baseline using pinned environment
   IDs. Keep validation without infrastructure credentials. Writers use existing
   environment approval, a shared environment mutex, and explicit targets.
-- Use canonical Cloudflare adapters and signed-in readbacks. Compare the complete
+- Validate the Cloudflare adapter with signed-in readbacks and protected credentials. Compare the complete
   cron list; preserve fields of Worker queue consumers the plan does not own;
   check routes against the authoritative zone, including overlapping patterns.
 - Add explicit lifecycle support for new queues and new routes, separate from

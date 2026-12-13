@@ -72,3 +72,10 @@ test('HTTP success without conforming provider readback does not proceed',async(
  const i=make();i.wanted.schedules.push('0 3 * * *');const {go,state}=scenario(i);let calls=0;
  await assert.rejects(go({applyOnce:async()=>calls++}),/0 verified/);assert.equal(calls,1);assert.equal(state.smokes,0);
 });
+
+test('DEV can operate without a zone only when routes are omitted',()=>{
+ const i=make();i.zone=null;i.before.routes=[];i.wanted.routes=[];i.wanted.schedules.push('0 3 * * *');
+ assert.equal(planReviewedTriggerChanges(i).ops.length,1);
+ i.wanted.routes.push({id:id('9'),zone:null,worker:'roteiva-api-dev',pattern:'qa.roteiva.com/path/*'});
+ assert.throws(()=>planReviewedTriggerChanges(i));
+});
