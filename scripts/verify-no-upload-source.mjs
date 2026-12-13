@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { verifySource } from './verify-source.mjs';
+import { GATE_WORKFLOW_PATH, INTEGRATED_GATE_JOB, isIntegratedGateWorkflow } from './verify-source.mjs';
 
 const SOURCE = 'EwertonMendes/roteiva-web';
 const OWNER_ID = 33_728_924;
@@ -9,28 +9,44 @@ const SOURCE_ID = 1_422_595_328;
 const WORKFLOW = 'release-no-upload-rehearsal.yml';
 const PATH = '.github/workflows/' + WORKFLOW;
 // Pin the exact reviewed workflow proposed in Web #351. Review changes separately.
-const WORKFLOW_BLOB = '2accdd93c56bda0f1692518e1ddbccac4d2fde18';
+const WORKFLOW_BLOB = '957153d63d0794bef6274dcd909641992a54cd93';
 const SHA = /^[0-9a-f]{40}$/;
 const RUN_ID = /^[1-9][0-9]{0,14}$/;
 
-export function readDigest(logs) {
+export function readDigest(logs, requestedSha) {
   assert.ok(typeof logs === 'string' && Buffer.byteLength(logs) <= 16 * 1024 * 1024,
     'Unavailable or oversized verification job log');
   const markers = logs.replace(/\r\n?/g, '\n').split('\n').filter(line =>
-    /^(?:\d{4}-\d{2}-\d{2}T[\d:.]+Z )?Verified dev core digest: /.test(line));
+    /^(?:\d{4}-\d{2}-\d{2}T[\d:.]+Z )?ROTEIVA_NO_UPLOAD_DRY_V1 /.test(line));
   assert.equal(markers.length, 1, 'Expected exactly one DEV core digest marker');
-  const match = /^.*Verified dev core digest: ([0-9a-f]{64})$/.exec(markers[0]);
-  assert.ok(match, 'Invalid DEV core digest marker');
-  return match[1];
+  const match = /^(?:\d{4}-\d{2}-\d{2}T[\d:.]+Z )?ROTEIVA_NO_UPLOAD_DRY_V1 dev ([0-9a-f]{40}) ([0-9a-f]{64})$/.exec(markers[0]);
+  assert.ok(match && match[1] === requestedSha, 'Invalid DEV core digest envelope');
+  return match[2];
 }
 
-export async function verifyNoUploadDryReceipt({ api, jobLogs, requestedSha, rehearsalRunId,
-  verifyReleaseSource = verifySource }) {
+async function verifyMergedPrivateMaster(api, sha) {
+  const repo = await api('');
+  assert.ok(repo.id === SOURCE_ID && repo.full_name === SOURCE && repo.owner?.id === OWNER_ID &&
+    repo.private === true && repo.default_branch === 'master', 'Unexpected private source');
+  const master = await api('/branches/master');
+  assert.equal(master.commit?.sha, sha, 'Requested SHA is not current master');
+  const prs = await api('/commits/' + sha + '/pulls?per_page=30');
+  const eligible = pr => pr.merge_commit_sha === sha && pr.base?.ref === 'master' &&
+    pr.base?.repo?.id === SOURCE_ID && pr.head?.repo?.id === SOURCE_ID;
+  const related = prs.find(eligible);
+  assert.ok(Number.isSafeInteger(related?.number), 'No merged same-repository source PR');
+  const pr = await api('/pulls/' + related.number);
+  assert.ok(eligible(pr) && pr.merged === true && pr.merged_by?.id === OWNER_ID,
+    'The source PR does not match the approved merge policy');
+  const gate = await api('/contents/' + GATE_WORKFLOW_PATH + '?ref=' + sha);
+  assert.ok(isIntegratedGateWorkflow(gate.sha),
+    'The reusable source quality workflow requires independent review');
+}
+
+export async function verifyNoUploadDryReceipt({ api, jobLogs, requestedSha, rehearsalRunId }) {
   assert.match(requestedSha, SHA, 'Supply the exact master SHA');
   assert.match(rehearsalRunId, RUN_ID, 'Supply the source rehearsal run ID');
-  const checked = await verifyReleaseSource({ api, requestedSha });
-  assert.equal(checked.sha, requestedSha);
-  assert.equal(checked.privateSource, true, 'Expected private source');
+  await verifyMergedPrivateMaster(api, requestedSha);
   const metadata = await api('/actions/workflows/' + WORKFLOW);
   assert.equal(metadata.path, PATH);
   assert.equal(metadata.state, 'active');
@@ -51,27 +67,41 @@ export async function verifyNoUploadDryReceipt({ api, jobLogs, requestedSha, reh
 
   const attempt = run.run_attempt;
   const result = await api(runPath + '/attempts/' + attempt + '/jobs?per_page=100');
-  const [job] = result.jobs ?? [];
-  assert.ok(result.total_count === 1 && result.jobs.length === 1 &&
-    job.name === 'compare' && job.status === 'completed' && job.conclusion === 'success' &&
-    Number.isSafeInteger(job.id) && job.id > 0, 'Missing trusted comparison job');
-  for (const name of ['Verify exact reviewed source', 'Validate packaging and provider assertions',
-    'Build twice and verify both provider manifests without publishing']) {
+  assert.ok(result.total_count === 2 && result.jobs?.length === 2, 'Expected two reviewed source jobs');
+  const requiredJob = name => {
+    const matches = result.jobs.filter(job => job.name === name);
+    const job = matches[0];
+    assert.ok(matches.length === 1 && job.status === 'completed' && job.conclusion === 'success' &&
+      Number.isSafeInteger(job.id) && job.id > 0, 'Missing trusted source job: ' + name);
+    return job;
+  };
+  const stepStatus = (job, name, expected) => {
     const matched = job.steps?.filter(step => step.name === name);
     assert.ok(matched?.length === 1 && matched[0].status === 'completed' &&
-      matched[0].conclusion === 'success', 'Missing successful source rehearsal step: ' + name);
-  }
+      matched[0].conclusion === expected, 'Unexpected source rehearsal step result: ' + name);
+  };
+  const baseline = requiredJob('Reviewed source quality without packaging / ' + INTEGRATED_GATE_JOB);
+  for (const name of ['Verify source and select allowed artifact targets',
+    'Type checks and isolated D1 migration rehearsal', 'Isolated Firestore and essential browser smoke',
+    'Validate both builds when no release is authorized']) stepStatus(baseline, name, 'success');
+  for (const name of ['Build and seal the checked revision', 'Store immutable DEV artifact (private source)',
+    'Store immutable PROD artifact (private source)']) stepStatus(baseline, name, 'skipped');
+
+  const job = requiredJob('compare');
+  assert.notEqual(job.id, baseline.id);
+  for (const name of ['Verify exact reviewed source', 'Validate packaging and provider assertions',
+    'Build twice and verify both provider manifests without publishing']) stepStatus(job, name, 'success');
   const artifacts = await api(runPath + '/artifacts?per_page=1');
   assert.equal(artifacts.total_count, 0, 'Rehearsal must not upload GitHub artifacts');
 
-  const coreSha256 = readDigest(await jobLogs(job.id));
+  const coreSha256 = readDigest(await jobLogs(job.id), requestedSha);
   const after = await api(runPath);
   assert.equal(after.run_attempt, attempt, 'Source rehearsal was re-run during verification');
   assert.equal(after.conclusion, 'success');
   const master = await api('/branches/master');
   assert.equal(master.commit?.sha, requestedSha, 'Source master changed during verification');
   return { mode: 'dry-source-verification', target: 'dev', SHA: requestedSha, coreSha256,
-    sourceGateRun: checked.gateRun, rehearsalRun: run.id, rehearsalAttempt: attempt };
+    sourceQualityJob: baseline.id, rehearsalRun: run.id, rehearsalAttempt: attempt };
 }
 
 async function run() {
