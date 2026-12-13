@@ -22,3 +22,22 @@ test('wrong partition or digest cannot become acceptance',()=>{
  assert.throws(()=>bindScopedDevAcceptance({...chain,fb:{...fb,hostingDigest:'0'.repeat(64)}}));
 });
 
+
+import {boundedGetJson} from './verify-web-dev-scoped-acceptance.mjs';
+test('retries one transient GET only, never auth or stale-policy errors',async()=>{
+ let calls=0;
+ assert.deepEqual(await boundedGetJson(async()=>{
+  calls++;
+  return calls===1?{ok:false,status:503}:{ok:true,json:()=>({done:true})};
+ },{pause:async()=>{}}),{done:true});
+ assert.equal(calls,2);
+ calls=0;
+ await assert.rejects(boundedGetJson(async()=>{calls++;return {ok:false,status:403};},{pause:async()=>{}}),/HTTP 403/);
+ assert.equal(calls,1);
+});
+test('timeout only gets one bounded retry',async()=>{
+ let calls=0;
+ await assert.rejects(boundedGetJson(async()=>{calls++;throw new DOMException('timeout','TimeoutError');},{pause:async()=>{}}));
+ assert.equal(calls,2);
+});
+

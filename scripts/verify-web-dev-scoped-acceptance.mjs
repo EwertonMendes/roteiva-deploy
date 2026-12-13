@@ -81,13 +81,30 @@ export async function verifyScopedDevAcceptanceReceipt({api,logs,controllerSha,s
  return {receipt,completed};
 }
 
+let phase='inspect-runtime-context';
+const mark=value=>{phase=value;console.log('SCOPED_DEV_EVIDENCE_PHASE '+value);};
+const delay=()=>new Promise(resolve=>setTimeout(resolve,650));
+export async function boundedGetJson(request,{pause=delay}={}){
+ for(let n=0;n<2;n++){
+  let response;
+  try{response=await request();}
+  catch(error){
+   if(n===0&&(error?.name==='TimeoutError'||error?.name==='AbortError'||
+      ['UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET','ECONNRESET','ETIMEDOUT','EAI_AGAIN'].includes(error?.cause?.code))){
+     await pause(); continue;
+   }
+   throw Error('transient or rejected GitHub transport');
+  }
+  if(response.ok)return response.json();
+  if(n===0&&[502,503,504].includes(response.status)){await pause();continue;}
+  throw Error('GitHub protected lookup rejected (HTTP '+response.status+')');
+ }
+ throw Error('GitHub protected lookup unavailable');
+}
 function client(repo,token){
- assert.ok(token);
- return async p=>{
- const resp=await fetch('https://api.github.com/repos/'+repo+p,{method:'GET',redirect:'error',cache:'no-store',
-  headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json',Connection:'close'},signal:AbortSignal.timeout(15_000)});
- assert.ok(resp.ok);return resp.json();
- };
+ assert.ok(token,'missing existing scoped source credential');
+ return p=>boundedGetJson(()=>fetch('https://api.github.com/repos/'+repo+p,{method:'GET',redirect:'error',cache:'no-store',
+  headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json',Connection:'close'},signal:AbortSignal.timeout(10_000)}));
 }
 async function main(mode){
  const e=process.env,repo='EwertonMendes/roteiva-deploy';
@@ -127,12 +144,15 @@ async function main(mode){
  };
  await exact();
  const cf=await verifyScopedDevCloudflareObservation(args);
+ mark("verify-firebase-writer-run-workflow-and-receipt");
  const fb=await verifiedScopedFirebaseDevWriter({...args,cf});
  if(mode==='authorize'){
   await exact();
   assert.ok(e.GITHUB_OUTPUT);
+  mark("seal-canonical-firebase-readback-input");
   appendFileSync(e.GITHUB_OUTPUT,'observed_payload='+[fb.source,fb.root,fb.core,fb.runId,fb.releaseId,fb.versionId,fb.hostingDigest].join(' ')+'\n');
  }else{
+  mark("verify-fresh-firebase-dev-observation");
   const observation=await checked({api,logs,runId:e.FIREBASE_OBSERVER_RUN,head:args.controllerSha,contract:observer});
   const result=bindScopedDevAcceptance({...args,cf,fb,observation});
   await exact();
@@ -141,5 +161,8 @@ async function main(mode){
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
- main(process.argv[2]).catch(()=>{console.error('Scoped Web DEV evidence not established. No provider changes attempted.');process.exitCode=1;});
+ main(process.argv[2]).catch(error=>{
+  const reason=/^(GitHub protected lookup rejected \(HTTP \d{3}\)|missing existing scoped source credential|transient or rejected GitHub transport)$/.test(error.message)?error.message:"evidence check rejected";
+  console.error("Scoped Web DEV stopped at "+phase+" ("+reason+"). No provider changes attempted.");process.exitCode=1;
+ });
 
