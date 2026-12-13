@@ -162,11 +162,14 @@ export async function runIsolatedProdRepro({builds=2,mode="rehearsal",inspect,em
   assert.equal(env.GITHUB_RUN_ATTEMPT,'1');
   assert.ok(mode==='rehearsal'||mode==='firebase-readiness');
   assert.equal(builds,mode==='rehearsal'?2:1);
+  assert.equal(emit,mode==='rehearsal');
+  if(mode==='firebase-readiness')assert.equal(typeof inspect,'function');
   assert.equal(env.GITHUB_WORKFLOW_REF,CONTROLLER+'/.github/workflows/'+(mode==='rehearsal'?'web-prod-current-master-repro.yml':'firebase-release.yml')+'@refs/heads/master');
   assert.equal(env.GITHUB_WORKFLOW_SHA,env.GITHUB_SHA);
   assert.equal(env.EXPECTED_CONTROLLER_SHA,env.GITHUB_SHA);
   assert.equal(env.CONFIRMATION,mode==='rehearsal'?'REHEARSE EXACT ROTEIVA WEB PROD NO DEPLOY':'VERIFICAR FIREBASE PROD SEM PUBLICAR');
-  assert.ok(!env.CLOUDFLARE_API_TOKEN&&!env.GOOGLE_APPLICATION_CREDENTIALS&&!env.ACTIONS_ID_TOKEN_REQUEST_TOKEN);
+  assert.ok(!env.CLOUDFLARE_API_TOKEN&&!env.GOOGLE_APPLICATION_CREDENTIALS&&!env.ACTIONS_ID_TOKEN_REQUEST_TOKEN&&!env.ACTIONS_ID_TOKEN_REQUEST_URL&&
+    !env.ACCESS_TOKEN&&!env.CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE&&!env.GOOGLE_GHA_CREDS_PATH);
   assert.equal(process.platform,'linux');
   assert.ok(env.RUNNER_TEMP&&env.SOURCE_READ_TOKEN&&process.getuid()>0&&process.getgid()>0);
   const sourceApi=createFreshProdProofReader({scope:'source',token:env.SOURCE_READ_TOKEN});

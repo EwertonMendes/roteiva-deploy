@@ -1,5 +1,6 @@
 
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {readFileSync,realpathSync,mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
@@ -19,7 +20,19 @@ const observer={file:'web-cloudflare-current-master-prod-observe.yml',blob:'657d
 const acceptanceBlob='82542ef635767ef35b19a3a361596642e43c24dc';
 const repro={...reproContract,blob:'11e9a48eccc5eb9c6ec533bee0634fb298963ba1'};
 
-export async function runCanonicalRecurringHosting({receipt,baseline,stage,runnerTemp,inspect,latest,live,smoke=verifyFirebaseHosting,
+export async function verifyRecurringHostingOrigins(receipt,request=fetch){
+ await verifyFirebaseHosting(receipt,request);
+ const url=new URL('/roteiva-build.json','https://roteiva-web-prod.web.app');
+ url.searchParams.set('checked',receipt.sourceSha);
+ const r=await request(url,{method:'GET',redirect:'error',cache:'no-store',
+  headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(12_000)});
+ assert.ok(r.status===200&&r.url===url.href);
+ const file=Buffer.from(await r.arrayBuffer());
+ assert.ok(file.length<65536);
+ assert.equal(createHash('sha256').update(file).digest('hex'),receipt.buildMarkerDigest);
+}
+
+export async function runCanonicalRecurringHosting({receipt,baseline,stage,runnerTemp,inspect,latest,live,smoke=verifyRecurringHostingOrigins,
  write,wait=ms=>new Promise(r=>setTimeout(r,ms)),notify=console.log}){
  const expected='roteiva-web-prod '+receipt.sourceSha+' '+receipt.core+' '+receipt.hostingDigest;
  assert.equal(receipt.target,'prod'); assert.equal(receipt.project,project); assert.equal(receipt.storybook,null);
