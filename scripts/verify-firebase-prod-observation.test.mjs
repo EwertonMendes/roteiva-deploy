@@ -16,6 +16,7 @@ function fixture(){
   const writer={id:14,conclusion:'success',updated_at:'2026-12-13T16:59:00Z'};
   const reply={
     '/actions/workflows/web-cloudflare-prod-live-readback.yml':{id:20,path:'.github/workflows/web-cloudflare-prod-live-readback.yml',state:'active'},
+    ['/contents/.github/workflows/web-cloudflare-prod-live-readback.yml?ref='+controllerSha]:{sha:'f774b959e8ddfd33346f1fa428e88e0d68bb382c'},
     '/actions/runs/15':run,'/actions/runs/15/attempts/1/jobs?per_page=25':{jobs:[job]},
     '/actions/workflows/web-cloudflare-direct-prod.yml/runs?branch=master&event=workflow_dispatch&per_page=10':{workflow_runs:[writer]},
   };
