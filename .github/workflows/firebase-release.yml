@@ -7,6 +7,7 @@ run-name: >-
       inputs.operation == 'verify-direct-dev-identity' && 'Verify existing identity for direct Firebase DEV' ||
       inputs.operation == 'observe-direct-dev-hosting' && 'Observe exact Firebase DEV Hosting' ||
       inputs.operation == 'direct-firebase-prod' && format('Direct protected Firebase {0}', inputs.direct_firebase_phase) ||
+      inputs.operation == 'verify-direct-prod-readiness' && 'Inspect existing Firebase PROD without writes' ||
       inputs.operation == 'direct-firebase-dev' && format('Direct Firebase {0}', inputs.direct_firebase_phase) ||
       inputs.operation == 'preview' && 'Deploy PR preview' ||
       inputs.operation == 'fast-dev' && 'Publish fast PR test build (DEV only)' ||
@@ -33,7 +34,7 @@ on:
         type: choice
         required: true
         default: verify
-        options: [verify, release, auto-dev, preview, fast-dev, site, observability, qa-infra, verify-direct-dev-identity, direct-firebase-dev, observe-direct-dev-hosting, direct-firebase-prod]
+        options: [verify, release, auto-dev, preview, fast-dev, site, observability, qa-infra, verify-direct-dev-identity, direct-firebase-dev, observe-direct-dev-hosting, direct-firebase-prod, verify-direct-prod-readiness]
       dev_hosting_publish_run_id:
         description: Known exact successful Firebase DEV Hosting run (observation only).
         type: string
@@ -1225,3 +1226,69 @@ jobs:
             rm -rf -- "$STAGE"
           fi
           rm -f -- "$RUNNER_TEMP/web-firebase-receipt.json" "$RUNNER_TEMP/web-firebase-command.log" "$RUNNER_TEMP/web-firebase-hosting-baseline.json"
+
+  verify-direct-prod-readiness:
+    name: Inspect existing Firebase PROD readiness before any Worker change
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.ref == 'refs/heads/master' && github.actor_id == '33728924' && github.triggering_actor == 'EwertonMendes' &&
+      inputs.operation == 'verify-direct-prod-readiness' && inputs.target == 'production' &&
+      vars.ROTEIVA_WEB_FIREBASE_PROD_READINESS_ENABLED == 'true' &&
+      inputs.sha == 'f4d1ba0882de987ff38a9bd79253f34e54638c5b' &&
+      inputs.confirmation == '' && inputs.pr_number == '' && inputs.package_run_id == '' &&
+      inputs.direct_firebase_phase == 'none' && inputs.dev_accept_run_id == '' &&
+      inputs.dev_hosting_publish_run_id == '' && inputs.direct_rehearsal_run_id == '' && inputs.direct_worker_run_id == '' &&
+      inputs.prod_rehearsal_run_id == '' && inputs.prod_hosted_rehearsal_run_id == '' &&
+      inputs.prod_worker_run_id == '' && inputs.prod_worker_observer_run_id == '' &&
+      !inputs.worker_only && !inputs.firestore_only && !inputs.frontend_only && !inputs.domain_cutover &&
+      !inputs.mcp_activate && !inputs.mcp_stage && !inputs.billing_schema && inputs.mcp_retention == 'preserve'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    environment: firebase-production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_SHA: ${{ inputs.sha }}
+      FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Verify canonical Firebase PROD project and account before WIF
+        env:
+          SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test "$FIREBASE_PROJECT_ID" = roteiva-web-prod
+          [[ "$SERVICE_ACCOUNT" == *@roteiva-web-prod.iam.gserviceaccount.com ]]
+      - name: Seal exact reviewed Firestore rules and additive index plan using a source-only credential
+        env:
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+        run: node scripts/verify-existing-firebase-prod-readiness.mjs seal-source "$RUNNER_TEMP/firebase-prod-readiness-plan.json"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: identity
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.FIREBASE_PROJECT_ID }}
+          token_format: access_token
+          access_token_lifetime: 600s
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Check existing Firebase deployment permissions and isolated project without modifying IAM
+        env:
+          ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
+          TARGET: production
+        run: node scripts/verify-direct-firebase-identity.mjs
+      - name: GET current canonical Hosting and exact Firestore readiness without writes
+        env:
+          ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
+        run: node scripts/verify-existing-firebase-prod-readiness.mjs inspect-live "$RUNNER_TEMP/firebase-prod-readiness-plan.json"
+      - name: Remove private temporary readiness plan
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/firebase-prod-readiness-plan.json"
