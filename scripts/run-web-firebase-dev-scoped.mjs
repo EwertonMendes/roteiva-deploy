@@ -23,6 +23,15 @@ const FIREBASE_FRONTEND_META=Object.freeze({
 const PROJECT='roteiva-web-dev', HASH=/^[a-f0-9]{64}$/;
 const blob=b=>createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
 const logBound=16*1024*1024;
+const phaseLabels=new Set(['Scoped Firebase master and observer trust','Cloudflare proof recheck','Firebase existing rules and indexes',
+  'Firebase Hosting baseline','Hosting scoped scratch verification','Firebase Hosting write','Firebase Hosting app and Storybook readback',
+  'Firebase rules and indexes after Hosting','Firebase immutable release readback']);
+let currentPhase='Scoped Firebase master and observer trust';
+const phase=value=>{
+  assert.ok(phaseLabels.has(value));
+  currentPhase=value;
+  console.log('Scoped Firebase DEV phase: '+value);
+};
 function silently(cmd,args,{env,cwd,stage,maxBuffer=6_000_000,timeout=360000}){
   try{return execFileSync(cmd,args,{env,cwd,timeout,maxBuffer,stdio:['ignore','pipe','pipe']});}
   catch(error){throw Error('Scoped Firebase DEV stopped at '+(stage==='offline compile'?isolateDiagnostic(error.status):stage)+'.');}
@@ -137,7 +146,7 @@ export async function deployScopedFirebaseDev(e=process.env){
     const credential=e.GOOGLE_APPLICATION_CREDENTIALS;
     assert.ok(credential&&lstatSync(credential).isFile()&&resolve(credential)===realpathSync(credential),'Existing WIF credential file required');
     const result=await withVerifiedScopedFirebaseDevHosting({stage,runnerTemp:e.RUNNER_TEMP,masterProof,ownerStorybook:sealed.storybook,
-      accessToken:e.ACCESS_TOKEN,verifier:readback,writeHosting:async({scratch,message})=>{
+      accessToken:e.ACCESS_TOKEN,verifier:readback,phase,writeHosting:async({scratch,message})=>{
         silently(cli,['deploy','--config',join(scratch,'firebase.controller.json'),'--only','hosting:roteiva-web-dev',
           '--project',PROJECT,'--non-interactive','--message',message],{cwd:scratch,
           env:{PATH:e.PATH,HOME:e.HOME,CI:'true',GOOGLE_APPLICATION_CREDENTIALS:credential},
@@ -154,8 +163,10 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const task=process.argv[2];
   const operation=task==='prepare'?stageScopedFirebaseDev:task==='publish-hosting'?deployScopedFirebaseDev:undefined;
   Promise.resolve().then(()=>{assert.ok(operation,'Choose audited scoped Firebase DEV phase');return operation();}).catch(error=>{
+    const code=/^Firebase readback failed \(HTTP (\d{3})\)$/.exec(error.message)?.[1];
     console.error(/^Scoped Firebase DEV stopped at [a-zA-Z; -]+\.$/.test(error.message)?error.message:
-      'Scoped Firebase DEV guard stopped; if a provider write was attempted, inspect live release before any retry.');
+      'Scoped Firebase DEV guard stopped at '+currentPhase+(code?' (HTTP '+code+')':'')+
+      '; if a provider write was attempted, inspect live release before any retry.');
     process.exitCode=1;
   });
 }

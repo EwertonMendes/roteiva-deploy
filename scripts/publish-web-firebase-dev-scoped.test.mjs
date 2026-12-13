@@ -70,3 +70,14 @@ test('canonical scoped DEV route reuses WIF only after exact isolated scope and 
   assert.match(cli,/'--only','hosting:roteiva-web-dev'/);
   assert.doesNotMatch(cli,/--only.*firestore|firebase-production|upload-artifact/);
 });
+
+
+test('scoped Hosting uses existing canonical wildcard Firestore GET before any write',async t=>{
+ const f=fixture(t), requests=[];
+ writeFileSync(join(f.root,'firestore.indexes.json'),JSON.stringify({indexes:[{collectionGroup:'projects',queryScope:'COLLECTION',fields:[{fieldPath:'status',order:'ASCENDING'},{fieldPath:'ownerId',order:'ASCENDING'}]}],fieldOverrides:[]}));
+ await assert.rejects(withVerifiedScopedFirebaseDevHosting({...f.args,readConvergence:undefined,
+  readRequest:async(url,opts)=>{requests.push({path:url.pathname,query:url.search,method:opts.method});
+   return {ok:false,status:400};}}),/HTTP 400/);
+ assert.deepEqual(requests,[{path:'/v1/projects/roteiva-web-dev/databases/(default)/collectionGroups/-/indexes',query:'',method:'GET'}]);
+ assert.ok(!f.events.includes('write'));
+});
