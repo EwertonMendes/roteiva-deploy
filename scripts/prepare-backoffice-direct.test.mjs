@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
-import {NPM_CONFIG_FLAGS, readBuild, releaseBindings, selectDirectDev, validateRegistryLock, verifySourceRun} from './prepare-backoffice-direct.mjs';
+import {NPM_CONFIG_FLAGS, gitApi, readBuild, releaseBindings, selectDirectDev, validateRegistryLock, verifySourceRun} from './prepare-backoffice-direct.mjs';
 import {needsPublication} from './select-backoffice-dev.mjs';
 
 const sha = 'a'.repeat(40);
@@ -105,4 +105,35 @@ test('dependency install accepts only integrity-pinned HTTPS npm registry files'
 test('npm accepts the distinct empty config paths used by Docker', {skip:process.platform==='win32'},()=>{
   assert.equal(new Set(NPM_CONFIG_FLAGS.map(flag=>flag.split('=')[1])).size,2);
   assert.match(execFileSync('npm',[...NPM_CONFIG_FLAGS,'--version'],{encoding:'utf8',timeout:10_000}).trim(),/^\d+\.\d+\.\d+/);
+});
+
+test('protected GitHub reads reconnect on temporary transport failures and stop after three attempts', async () => {
+  const pauses = [];
+  let attempts = 0;
+  const request = async (url, opts) => {
+    assert.equal(new URL(url).origin, 'https://api.github.com');
+    assert.equal(opts.headers.Connection, 'close');
+    assert.equal(opts.redirect, 'error');
+    assert.equal(opts.method, undefined);
+    if (++attempts === 1) throw new TypeError('fetch failed', {cause: {code: 'UND_ERR_SOCKET'}});
+    if (attempts === 2) return new Response('temporary gateway error', {status: 503});
+    return new Response('{"verified":true}', {status: 200});
+  };
+  const sleep = async ms => { pauses.push(ms); };
+  assert.deepEqual(await gitApi('fictional-test-only', {request, sleep})('/test'), {verified:true});
+  assert.deepEqual(pauses, [400, 800]);
+  attempts = 0;
+  const reset = async () => { attempts++; throw new TypeError('not logged', {cause:{code:'ECONNRESET'}}); };
+  await assert.rejects(gitApi('fictional-test-only', {request:reset,sleep})('/test'), /temporary network/);
+  assert.equal(attempts,3);
+});
+
+test('protected GitHub reads never retry an authorization failure or log rejected request details', async () => {
+  let attempts = 0;
+  const request = async () => { attempts++; return new Response('not logged', {status: 403}); };
+  const sleep = async () => assert.fail('403 and unknown fetch rejections are not retried');
+  await assert.rejects(gitApi('fictional-test-only', {request, sleep})('/test'), /HTTP 403/);
+  assert.equal(attempts,1);
+  await assert.rejects(gitApi('fictional-test-only', {request: async () => { throw new Error('not logged'); },sleep})('/test'),
+    {message:'GitHub source transport unavailable (fetch rejected)'});
 });
