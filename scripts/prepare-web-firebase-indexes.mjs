@@ -24,31 +24,36 @@ export async function observeFirebase({ target, desired, expectedRulesSha256, re
   assert.ok(groups.every(group => typeof group === 'string' && /^[\w-]{1,120}$/.test(group)),
     'Unexpected Firestore collection-group name');
 
-  const pages = [];
-  let requests = 0;
-  for (const group of groups) {
-    const path = '/v1/projects/' + PROJECT + '/databases/' + DATABASE +
-      '/collectionGroups/' + component(group) + '/indexes';
-    const indexes = [];
-    const seenTokens = new Set();
-    let next;
-    do {
-      assert.ok(++requests <= 100 && seenTokens.size < 25, 'Too many Firestore index pages');
-      const url = new URL(path, FIRESTORE_HOST);
-      url.searchParams.set('pageSize', '100');
-      if (next) url.searchParams.set('pageToken', next);
-      const body = await request(url);
-      assert.ok(body.indexes === undefined || Array.isArray(body.indexes), 'Malformed Firestore index listing');
-      indexes.push(...(body.indexes ?? []));
-      next = body.nextPageToken;
-      if (next !== undefined && next !== '') {
-        assert.ok(typeof next === 'string' && next.length <= 4096 &&
-          !seenTokens.has(next), 'Invalid or repeated Firestore next page token');
-        seenTokens.add(next);
-      }
-    } while (next);
-    pages.push({ projectId: PROJECT, databaseId: DATABASE, collectionGroup: group, complete: true, indexes });
-  }
+  const byGroup = new Map(groups.map(group => [group, []]));
+  const path = '/v1/projects/' + PROJECT + '/databases/' + DATABASE + '/collectionGroups/-/indexes';
+  const canonical = /^projects\/([^/]+)\/databases\/([^/]+)\/collectionGroups\/([^/]+)\/indexes\/([^/]+)$/;
+  const seenNames = new Set();
+  const seenTokens = new Set();
+  let next, requests = 0;
+  // Firestore expects its wildcard parent for list, while create uses a named group.
+  // Leave pageSize absent (Firebase CLI behavior); follow only provider-supplied cursors.
+  if (groups.length) do {
+    assert.ok(++requests <= 25, 'Too many Firestore index pages');
+    const url = new URL(path, FIRESTORE_HOST);
+    if (next) url.searchParams.set('pageToken', next);
+    const body = await request(url);
+    assert.ok(body && (body.indexes === undefined || Array.isArray(body.indexes)), 'Malformed Firestore index listing');
+    for (const index of body.indexes ?? []) {
+      const name = canonical.exec(index?.name ?? '');
+      assert.ok(name && name[1] === PROJECT && name[2] === DATABASE, 'Cross-environment or malformed Firestore index response');
+      assert.ok(!seenNames.has(index.name) && seenNames.size < 10_000, 'Duplicate or oversized Firestore index response');
+      seenNames.add(index.name);
+      if (byGroup.has(name[3])) byGroup.get(name[3]).push(index);
+    }
+    next = body.nextPageToken;
+    if (next !== undefined && next !== '') {
+      assert.ok(typeof next === 'string' && next.length <= 4096 &&
+        !seenTokens.has(next), 'Invalid or repeated Firestore next page token');
+      seenTokens.add(next);
+    }
+  } while (next);
+  const pages = [...byGroup].map(([collectionGroup,indexes]) =>
+    ({projectId:PROJECT,databaseId:DATABASE,collectionGroup,complete:true,indexes}));
   const indexState = compareFirestoreIndexes({ projectId: PROJECT, databaseId: DATABASE, desired, pages });
 
   const absent = desired.indexes.filter(index => compareFirestoreIndexes({ projectId: PROJECT, databaseId: DATABASE,
@@ -81,13 +86,14 @@ export function firebaseReadClient(target, token, fetchResponse = fetch) {
     'Missing Firebase read credential');
   return async url => {
     assert.ok([FIRESTORE_HOST, RULES_HOST].includes(url.origin) && !url.username && !url.password &&
-      (url.pathname.startsWith('/v1/projects/' + PROJECT + '/databases/' + DATABASE + '/collectionGroups/') ||
+      (url.pathname === '/v1/projects/' + PROJECT + '/databases/' + DATABASE + '/collectionGroups/-/indexes' ||
         url.pathname.startsWith('/v1/projects/' + PROJECT + '/rulesets/') ||
         url.pathname === '/v1/' + RELEASE), 'Unexpected Firebase observer destination');
     const response = await fetchResponse(url, { method: 'GET', redirect: 'error',
       headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
       signal: AbortSignal.timeout(12_000) });
-    assert.ok(response.ok, 'Firebase readback failed (HTTP ' + response.status + ')');
+    const phase = url.origin === FIRESTORE_HOST ? 'index list' : url.pathname.endsWith('/cloud.firestore') ? 'rules release' : 'ruleset';
+    assert.ok(response.ok, 'Firebase ' + phase + ' readback failed (HTTP ' + response.status + ')');
     return response.json();
   };
 }
