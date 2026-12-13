@@ -324,22 +324,28 @@ jobs:
           receipt="$RUNNER_TEMP/web-firebase-receipt.json"
           node scripts/guard-web-firebase-stage.mjs recheck "$STAGE" "$receipt"
           node scripts/prepare-web-firebase-indexes.mjs verify-all "$STAGE" "$receipt"
-          config="$STAGE/firebase.controller.json"
-          node scripts/guard-web-firebase-stage.mjs hosting "$STAGE" "$receipt" "$config"
-          trap 'rm -f -- "$config"' EXIT
-          "$GITHUB_WORKSPACE/tooling/firebase-deploy/node_modules/.bin/firebase" deploy --config "$config" \
-            --only hosting --project roteiva-web-dev --non-interactive >"$RUNNER_TEMP/web-firebase-command.log" 2>&1 || \
+          scratch="$(mktemp -d "$RUNNER_TEMP/web-firebase-hosting-XXXXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          baseline="$RUNNER_TEMP/web-firebase-hosting-baseline.json"
+          node scripts/guard-web-firebase-stage.mjs prepare-hosting-copy "$STAGE" "$receipt" "$scratch"
+          node scripts/guard-web-firebase-stage.mjs hosting-baseline "$STAGE" "$receipt" "$baseline"
+          node scripts/guard-web-firebase-stage.mjs verify-hosting-copy "$STAGE" "$receipt" "$scratch"
+          hosting_digest="$(node --input-type=module -e 'import {readFileSync} from "node:fs";const r=JSON.parse(readFileSync(process.argv[1],"utf8"));console.log(r.hostingDigest);' "$receipt")"
+          [[ "$hosting_digest" =~ ^[a-f0-9]{64}$ ]]
+          "$GITHUB_WORKSPACE/tooling/firebase-deploy/node_modules/.bin/firebase" deploy --config "$scratch/firebase.controller.json" \
+            --only hosting --project roteiva-web-dev --non-interactive \
+            --message "roteiva-web-dev $RELEASE_SHA $EXPECTED_CORE $hosting_digest" >"$RUNNER_TEMP/web-firebase-command.log" 2>&1 || \
             { echo 'Firebase Hosting command did not complete; check provider state before retry'; exit 1; }
-          rm -f -- "$config"
+          node scripts/guard-web-firebase-stage.mjs verify-hosting-copy "$STAGE" "$receipt" "$scratch"
           # Cache propagation can lag. Retry only the readback, never the write.
           for wait_seconds in 0 3 6 12; do
             sleep "$wait_seconds"
-            if node scripts/guard-web-firebase-stage.mjs smoke "$STAGE" "$receipt"; then
+            if node scripts/guard-web-firebase-stage.mjs hosting-postflight "$STAGE" "$receipt" "$baseline"; then
               node --input-type=module -e 'import {readFileSync} from "node:fs"; const r=JSON.parse(readFileSync(process.argv[1],"utf8")); console.log("ROTEIVA_WEB_FIREBASE_DEV_V1",r.sourceSha,r.core,r.firebaseDigest);' "$receipt"
               exit 0
             fi
           done
-          echo 'Hosting write may exist but exact live bytes were not verified; do not mark release successful' >&2
+          echo 'Hosting write may exist but exact live bytes and release were not verified; do not mark release successful' >&2
           exit 1
       - name: Remove private sealed stage and temporary logs
         if: always()
@@ -351,7 +357,7 @@ jobs:
             [[ "$STAGE" == "$RUNNER_TEMP"/web-direct-dev-*/sealed-stage && -d "$STAGE" && ! -L "$STAGE" ]]
             rm -rf -- "$STAGE"
           fi
-          rm -f -- "$RUNNER_TEMP/web-firebase-receipt.json" "$RUNNER_TEMP/web-firebase-command.log"
+          rm -f -- "$RUNNER_TEMP/web-firebase-receipt.json" "$RUNNER_TEMP/web-firebase-command.log" "$RUNNER_TEMP/web-firebase-hosting-baseline.json"
 
   preflight:
     name: Verify immutable master SHA, CI and artifact provenance
