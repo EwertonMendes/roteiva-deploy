@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { checkDevControllerContext } from './verify-dev-source-admission.mjs';
 import { verifyProdReproAdmission } from './verify-web-prod-repro-admission.mjs';
+import { createFreshProdProofReader } from './web-prod-proof-read.mjs';
 
 const controller='EwertonMendes/roteiva-deploy', source='EwertonMendes/roteiva-web';
 const writer='.github/workflows/web-cloudflare-current-master-prod.yml';
@@ -17,12 +18,7 @@ const numeric=/^[1-9][0-9]{0,14}$/;
 
 export function recurringProdProofApi(repo,token){
  assert.ok(repo===controller||repo===source);
- assert.ok(typeof token==='string'&&token.length>0&&!/\s/.test(token));
- return async path=>{
-  const r=await fetch('https://api.github.com/repos/'+repo+path,{method:'GET',redirect:'error',cache:'no-store',
-   signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}});
-  assert.ok(r.ok,'Protected GitHub proof read failed');return r.json();
- };
+ return createFreshProdProofReader({scope:repo===controller?'controller':'source',token});
 }
 export function recurringProdProofLogs(token){
  return async id=>{
