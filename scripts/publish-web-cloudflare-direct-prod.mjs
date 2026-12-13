@@ -8,8 +8,10 @@ import { verifyProdCandidate } from './prepare-web-prod-direct.mjs';
 import { ACCOUNT, APP, PREVIOUS, PROD_CORE, PROD_SHA, observeProd, productionTag, readVersionUpload, UUID,
   verifyProdVersion, verifyStagedProdConfig } from './verify-web-prod-preservation.mjs';
 
+import { prodObserveClient, reportLedger, DB as OBSERVED_DB } from './observe-web-cloudflare-prod.mjs';
+
 const API_BASE='https://api.roteiva.com';
-const DB='082ca9da-af45-4162-a581-ed2c8c1938cb';
+const DB=OBSERVED_DB;
 const URL_ROOT='https://api.cloudflare.com';
 const apiRoot='/client/v4/accounts/'+ACCOUNT;
 const versionPath=apiRoot+'/workers/scripts/'+APP+'/versions/';
@@ -119,6 +121,10 @@ async function run(){
     guard('guard-environment'); // no --seal, migrate, script-generated SQL writes or data mutation.
     assert.deepEqual(await observeProd(api,dst,{previousSecrets:before.secrets}),before);
     assert.deepEqual(verifyProdCandidate(stage,'active-mcp-candidate',PROD_CORE),reviewed);
+    const ledgerPath=apiRoot+'/d1/database/'+DB+'/query';
+    const readLedger=async version=>reportLedger(migrations.map(name=>({name,type:'file'})),
+      await prodObserveClient(e.CLOUDFLARE_API_TOKEN,version)(ledgerPath));
+    const exactLedger=await readLedger(PREVIOUS.app);
     const uploads=join(owned,'wrangler-new-version.ndjson');
     phase='sealed app Worker upload without traffic';
     cli([wrangler,...prodWranglerCommands(PREVIOUS.app).upload],workerDir,{...env,WRANGLER_OUTPUT_FILE_PATH:uploads});
@@ -128,6 +134,7 @@ async function run(){
     verifyProdVersion(uploaded,dst,{messageRequired:true,previousSecrets:before.secrets});
     // The upload must not change live traffic, bindings, D1, routes, or MCP/retention.
     assert.deepEqual(await observeProd(api,dst,{previousSecrets:before.secrets}),before);
+    assert.equal(await readLedger(PREVIOUS.app),exactLedger);
     await freshGate.gateProtectedProd();
     phase='approved single-version app traffic promotion';
     cli([wrangler,...prodWranglerCommands(candidate).promote],workerDir,env);
@@ -137,6 +144,7 @@ async function run(){
     cli(['scripts/smoke-environment.mjs','prod'],owned,{PATH:e.PATH,HOME:owned,...billing});
     await checkPublicMcp();
     await observeProd(api,dst,{appVersion:candidate,previousSecrets:before.secrets,messageRequired:true});
+    assert.equal(await readLedger(candidate),exactLedger);
     console.log('ROTEIVA_WEB_CLOUDFLARE_PROD_V1 '+PROD_SHA+' '+PROD_CORE+' '+candidate);
   }finally{rmSync(owned,{recursive:true,force:true});}
 }
