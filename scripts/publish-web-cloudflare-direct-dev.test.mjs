@@ -107,3 +107,14 @@ test('an altered privileged guard cannot be treated as approved executable tooli
   writeFileSync(join(root,'api','scripts','environment.mjs'),'unreviewed');
   assert.throws(()=>verifyPrivilegedTools(root),/independent controller review/);
 });
+
+test('allows only the existing core-hashed dist/.nojekyll marker, not other dot paths',t=>{
+  const root=mkdtempSync(join(tmpdir(),'web-dot-test-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  mkdirSync(join(root,'dist'));
+  writeFileSync(join(root,'dist','.nojekyll'),'');
+  const receipt={sourceSha:PILOT.sha,core:{sha256:PILOT.core},storybook:{owner:'firebase-hosting',sha256:'c'.repeat(64)}};
+  assert.equal(verifyPilotStage(root,PILOT.core,()=>receipt),receipt);
+  writeFileSync(join(root,'dist','.env'),'UNSAFE');
+  assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>receipt),/Unsafe staged path/);
+});
