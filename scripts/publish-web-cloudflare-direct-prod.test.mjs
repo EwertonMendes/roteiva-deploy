@@ -108,20 +108,43 @@ test('historical proof must be exact approved isolated active workspace, not arb
  await assert.rejects(()=>verifyActiveHostedProd({...args,logs:async()=> 'ROTEIVA_WEB_PROD_PREPARED_ONLY_V1 '+JSON.stringify({...manifest,profile:'default-parity'})}),/complete active MCP/);
 });
 
-test('promotes exactly one new version with one narrowly scoped API call',async()=>{
- const calls=[];
- const request=async(url,opts)=>{
-   calls.push([url,opts]);
-   return {ok:true,json:async()=>({success:true,result:{id:PREVIOUS.issuer,...JSON.parse(opts.body)}})};
- };
- await assert.rejects(()=>promoteReviewedProdVersion('fixture',PREVIOUS.app,request));
- await assert.rejects(()=>promoteReviewedProdVersion('fixture','../../other',request));
+test('promotes one exact version with one POST and canonical GET before and after',async()=>{
+ const calls=[], baseline={id:PREVIOUS.issuer,versions:[{percentage:100,version_id:PREVIOUS.app}]};
+ const active={id:PREVIOUS.mcp,strategy:'percentage',versions:[{percentage:100,version_id:prepared}]};
+ function request({before=baseline,after=active,predecessor=baseline,ok=true}={}){
+   let sent=false;
+   return async(url,opts)=>{
+     calls.push([url,opts]);
+     if(opts.method==='POST'){
+       sent=true;
+       return {ok,json:async()=>{throw Error('POST acknowledgment is not a readback');}};
+     }
+     return {ok:true,json:async()=>({success:true,result:{deployments:sent?[after,predecessor]:[before]}})};
+   };
+ }
+ await assert.rejects(()=>promoteReviewedProdVersion('fixture',PREVIOUS.app,request()));
+ await assert.rejects(()=>promoteReviewedProdVersion('fixture','../../other',request()));
  assert.equal(calls.length,0);
- await promoteReviewedProdVersion('fixture',prepared,request);
- assert.equal(calls.length,1);
- const [url,opts]=calls[0];
- assert.equal(url,'https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT+'/workers/scripts/roteiva-api-prod/deployments');
- assert.equal(opts.method,'POST');assert.equal(opts.redirect,'error');
- assert.deepEqual(JSON.parse(opts.body),{strategy:'percentage',versions:[{percentage:100,version_id:prepared}]});
- await assert.rejects(()=>promoteReviewedProdVersion('fixture',prepared,async()=>({ok:false})),/verify provider state before retry/);
+ await promoteReviewedProdVersion('fixture',prepared,request());
+ assert.deepEqual(calls.map(([,opts])=>opts.method),['GET','POST','GET']);
+ for(const [url,opts] of calls){
+   assert.equal(url,'https://api.cloudflare.com/client/v4/accounts/'+ACCOUNT+'/workers/scripts/roteiva-api-prod/deployments');
+   assert.equal(opts.redirect,'error');
+ }
+ assert.deepEqual(JSON.parse(calls[1][1].body),{strategy:'percentage',versions:[{percentage:100,version_id:prepared}]});
+ calls.length=0;
+ await assert.rejects(()=>promoteReviewedProdVersion('fixture',prepared,request({before:active})),/baseline changed/);
+ assert.deepEqual(calls.map(([,opts])=>opts.method),['GET']);
+ calls.length=0;
+ await assert.rejects(()=>promoteReviewedProdVersion('fixture',prepared,request({ok:false})),/verify provider state before retry/);
+ assert.deepEqual(calls.map(([,opts])=>opts.method),['GET','POST']);
+ calls.length=0;
+ await assert.rejects(()=>promoteReviewedProdVersion('fixture',prepared,request({after:{...active,versions:[{percentage:90,version_id:prepared}]}})),/not active at 100%/);
+ assert.deepEqual(calls.map(([,opts])=>opts.method),['GET','POST','GET']);
+ calls.length=0;
+ await assert.rejects(()=>promoteReviewedProdVersion('fixture',prepared,request({predecessor:{...baseline,id:prepared}})),/Previous deployment changed/);
+ assert.deepEqual(calls.map(([,opts])=>opts.method),['GET','POST','GET']);
+ calls.length=0;
+ await assert.rejects(()=>promoteReviewedProdVersion('fixture',prepared,request({after:{...active,versions:[{percentage:100,version_id:PREVIOUS.app}]}})),/not active at 100%/);
+ assert.equal(calls.filter(([,opts])=>opts.method==='POST').length,1);
 });
