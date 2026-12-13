@@ -23,16 +23,34 @@ const controls = ['package-lock.json', 'package.json', 'wrangler.jsonc'].sort((a
 const check = (ok, message) => { if (!ok) throw new Error(message); };
 const githubRoot = 'https://api.github.com/repos/' + SOURCE;
 
-function gitApi(token) {
+export function gitApi(token, {request = fetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))} = {}) {
   check(token, 'Protected source read credential unavailable');
   return async path => {
-    const response = await fetch(githubRoot + path, {
-      headers: {Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + token},
-      redirect: 'error',
-      signal: AbortSignal.timeout(20_000),
-    });
-    check(response.ok, 'GitHub source verification failed: HTTP ' + response.status);
-    return response.json();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let response;
+      try {
+        response = await request(githubRoot + path, {
+          headers: {Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + token, Connection: 'close'},
+          redirect: 'error',
+          signal: AbortSignal.timeout(12_000),
+        });
+      } catch (error) {
+        const transportCode = error?.cause?.code;
+        const retryable = error?.name === 'TimeoutError' || ['ECONNRESET','ETIMEDOUT','EAI_AGAIN','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET','UND_ERR_HEADERS_TIMEOUT'].includes(transportCode);
+        if (!retryable || attempt === 2) {
+          throw Error('GitHub source transport unavailable (' + (retryable ? 'temporary network' : 'fetch rejected') + ')');
+        }
+        await sleep(400 * (attempt + 1));
+        continue;
+      }
+      if ([502, 503, 504].includes(response.status) && attempt < 2) {
+        await response.body?.cancel();
+        await sleep(400 * (attempt + 1));
+        continue;
+      }
+      check(response.ok, 'GitHub source verification failed: HTTP ' + response.status);
+      return response.json();
+    }
   };
 }
 
@@ -223,7 +241,8 @@ async function main() {
     if (!receipt) return output({ready: 'false'});
     return output({ready: 'true', sha: receipt.sha, run_id: receipt.runId});
   }
-  const receipt = await verifySourceRun({api, sha, target, runId, prNumber});
+  const receipt = await verifySourceRun({api, sha, target, runId, prNumber})
+    .catch(error => { throw Error('Before isolated build: ' + error.message); });
   if (mode === '--verify') return output({sha, run_id: receipt.runId});
   check(['--prepare','--verify-build'].includes(mode), 'Unrecognized direct build mode');
   const path = mkdtempSync(join(tmp, 'backoffice-source-'));
@@ -242,7 +261,8 @@ async function main() {
       if (mode === '--prepare') check(digestPattern.test(acceptedDigest ?? '') &&
         dev.buildDigest === acceptedDigest, 'Rebuilt PROD payload does not match accepted live DEV');
     }
-    const verified = await verifySourceRun({api, sha, target, runId, prNumber});
+    const verified = await verifySourceRun({api, sha, target, runId, prNumber})
+      .catch(error => { throw Error('After isolated build: ' + error.message); });
     check(receipt.attempt === verified.attempt, 'Backoffice CI attempt changed during build');
     if (mode === '--prepare') publishFiles(tmp, candidate.payload, {...receipt, transport: 'direct',
       controlFingerprint: candidate.controlFingerprint, buildDigest: candidate.buildDigest});
