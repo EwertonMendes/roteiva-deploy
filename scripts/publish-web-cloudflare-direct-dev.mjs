@@ -102,6 +102,14 @@ export function verifyCloudflareVersion({ version, expected, published=false, pr
 }
 
 const uuid=id=>{assert.match(id??'',UUID,'Unexpected Cloudflare version identity');return id;};
+export function verifyQueueConsumerWorker(consumers) {
+  assert.ok(Array.isArray(consumers)&&consumers.length===1,'Expected exactly one existing queue consumer');
+  const consumer=consumers[0];
+  const aliases=['script','script_name'].filter(key=>Object.hasOwn(consumer,key));
+  assert.ok(aliases.length>0&&aliases.every(key=>consumer[key]===WORKER),
+    'Queue consumer differs from approved existing DEV target');
+  return consumer;
+}
 export async function readCloudflareEnvironment(api, expected, {published=false,previous}={}){
   const {deployments}=await api(SCRIPT+'/deployments');
   const [latest]=deployments??[];
@@ -127,9 +135,7 @@ export async function readCloudflareEnvironment(api, expected, {published=false,
     assert.ok(Array.isArray(deadLetter)&&deadLetter.length===1&&deadLetter[0].queue_name===wanted.dead_letter_queue,
       'Expected existing approved DEV queue dead-letter destination');
     const consumers=await api(ROOT+'/queues/'+queue[0].queue_id+'/consumers');
-    assert.ok(Array.isArray(consumers)&&consumers.length===1&&consumers[0].script_name===WORKER,
-      'Queue consumer differs from approved existing DEV target');
-    const existing=consumers[0];
+    const existing=verifyQueueConsumerWorker(consumers);
     assert.equal(existing.dead_letter_queue,wanted.dead_letter_queue,'Queue dead letter routing drift');
     same(existing.settings?.batch_size,wanted.max_batch_size,'queue batch size');
     same(existing.settings?.max_wait_time_ms,wanted.max_batch_timeout*1000,'queue batch wait');
@@ -168,20 +174,25 @@ const copy=(src,dst)=>{
   writeFileSync(dst,readFileSync(src),{mode:0o600,flag:'wx'});
 };
 
+let preflightPhase='approved release identity';
 async function main(){
   const e=process.env;
   assert.equal(e.RELEASE_SHA,PILOT.sha);
   assert.equal(e.EXPECTED_CORE,PILOT.core);assert.equal(e.RELEASE_TARGET,'dev');
   assert.equal(e.CONFIRM_PUBLISH,'PUBLISH EXACT ROTEIVA WEB DEV CLOUDFLARE ONLY');
+  preflightPhase='sealed path and core parity';
   const scratch=realpathSync(e.RUNNER_TEMP);
   const stage=e.STAGE;
   assert.equal(realpathSync(stage),stage,'Potentially aliased Web stage');
   assert.ok(stage.startsWith(scratch+'/web-direct-dev-')&&stage.endsWith('/sealed-stage'));
   const state=verifyPilotStage(stage,e.EXPECTED_CORE);
+  preflightPhase='independent privileged tooling pins';
   verifyPrivilegedTools(stage);
+  preflightPhase='protected DEV account and destination';
   const expected=verifyCloudflareDevConfig(JSON.parse(readFileSync(join(stage,'api','wrangler.jsonc'),'utf8')),e);
   const api=apiClient(e.CLOUDFLARE_API_TOKEN);
   // Pilot is code-only: refuse drift rather than reconcile or provision any new cloud resource.
+  preflightPhase='existing Cloudflare DEV resource readback';
   const previous=await readCloudflareEnvironment(api,expected);
   const stepSummary=e.GITHUB_STEP_SUMMARY;
   if(stepSummary)appendFileSync(stepSummary,'Previous Cloudflare DEV Worker version: '+previous+'\n');
@@ -232,6 +243,6 @@ async function main(){
   }finally{rmSync(temp,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{
-  console.error('Cloudflare DEV verification failed before a successful receipt; no follow-on provider authorized.');
+  console.error('Cloudflare DEV verification failed at '+preflightPhase+'; no follow-on provider authorized.');
   process.exitCode=1;
 });
