@@ -9,7 +9,7 @@ const app = 'roteiva-api-dev';
 const sha = /^[a-f0-9]{40}$/;
 
 export function fixtureNames(nonce) {
-  assert.match(nonce, /^[a-f0-9]{20}$/);
+  assert.match(nonce, /^[a-f0-9]{32}$/);
   const prefix = 'roteiva-ci-trigger-test-' + nonce;
   return {worker: prefix, queue: prefix + '-events', dlq: prefix + '-dlq'};
 }
