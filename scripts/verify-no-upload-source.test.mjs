@@ -97,3 +97,20 @@ test('captures ANSI-bearing job logs without terminal output and parses only the
   assert.equal(readDigest(logs, sha), core);
   assert.throws(() => readDigest(envelope + escape + '[0m', sha), /envelope/);
 });
+
+test('PROD verification binds both the workflow metadata and the strict digest to PROD', async () => {
+  const f = fixture();
+  f.run.display_title = 'No-upload rehearsal (prod)';
+  f.options.target = 'prod';
+  await assert.rejects(() => verifyNoUploadDryReceipt(f.options), /envelope/);
+  f.options.jobLogs = async () => 'ROTEIVA_NO_UPLOAD_DRY_V1 prod ' + sha + ' ' + core;
+  const result = await verifyNoUploadDryReceipt(f.options);
+  assert.equal(result.target, 'prod');
+  assert.equal(result.coreSha256, core);
+  f.run.display_title = 'No-upload rehearsal (dev)';
+  await assert.rejects(() => verifyNoUploadDryReceipt(f.options), /owner-dispatched PROD/);
+});
+test('rejects an unrecognized target before reading any repository or log', async () => {
+  await assert.rejects(() => verifyNoUploadDryReceipt({target:'production'}), /Invalid rehearsal target/);
+  assert.throws(() => readDigest('', sha, 'preview'), /Invalid rehearsal target/);
+});
