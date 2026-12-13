@@ -1,0 +1,255 @@
+name: Backoffice | Direct release
+on:
+  pull_request:
+    paths:
+      - 'scripts/*backoffice*.mjs'
+      - 'tooling/backoffice-deploy/**'
+      - '.github/workflows/backoffice-direct-release.yml'
+  schedule:
+    - cron: '10,25,40,55 * * * *'
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [verify, auto-dev, publish-dev, publish-prod]
+        default: verify
+        required: true
+      confirmation:
+        description: PUBLICAR BACKOFFICE DEV or PUBLICAR BACKOFFICE PROD
+        type: string
+      dev_acceptance:
+        description: Owner attestation HOMOLOGADO DEV followed by exact master SHA (PROD only)
+        type: string
+      dev_central_version:
+        description: Reviewed active DEV central version UUID (optional)
+        type: string
+      prod_central_version:
+        description: Reviewed active PROD central version UUID (optional)
+        type: string
+      target:
+        type: choice
+        options: [dev, prod]
+        required: true
+      release_sha:
+        description: Exact source SHA
+        type: string
+      run_id:
+        description: Exact successful private CI run (not needed for auto-dev)
+        type: string
+      pr_number:
+        description: Optional open same-repository PR number, DEV only
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: backoffice-${{ github.event_name == 'pull_request' && github.ref || 'protected-release' }}
+  queue: max
+jobs:
+  validate:
+    if: github.event_name != 'schedule' && inputs.operation != 'auto-dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: node --test scripts/verify-backoffice-release.test.mjs scripts/publish-backoffice-dev.test.mjs scripts/publish-backoffice-prod.test.mjs scripts/select-backoffice-dev.test.mjs scripts/prepare-backoffice-direct.test.mjs
+
+  verify:
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' && github.ref == 'refs/heads/master' && github.actor_id == '33728924' && inputs.operation != 'auto-dev'
+    runs-on: ubuntu-latest
+    environment: backoffice-source-read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify exact private source and successful CI without Cloudflare credentials
+        env:
+          BACKOFFICE_SOURCE_READ_TOKEN: ${{ secrets.BACKOFFICE_SOURCE_READ_TOKEN }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_RUN_ID: ${{ inputs.run_id }}
+          RELEASE_TARGET: ${{ inputs.target }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: node scripts/prepare-backoffice-direct.mjs --verify
+
+  verify_build:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' && github.ref == 'refs/heads/master' && github.actor_id == '33728924' && inputs.operation == 'verify'
+    runs-on: ubuntu-latest
+    environment: backoffice-source-read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Compile and inspect the exact tested source without Cloudflare credentials
+        env:
+          BACKOFFICE_SOURCE_READ_TOKEN: ${{ secrets.BACKOFFICE_SOURCE_READ_TOKEN }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_RUN_ID: ${{ inputs.run_id }}
+          RELEASE_TARGET: ${{ inputs.target }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: node scripts/prepare-backoffice-direct.mjs --verify-build
+
+
+  publish_dev:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' && github.ref == 'refs/heads/master' && github.actor_id == '33728924' && inputs.operation == 'publish-dev' && inputs.target == 'dev' && inputs.confirmation == 'PUBLICAR BACKOFFICE DEV'
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    environment: backoffice-cloudflare-development
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install trusted controller tooling
+        working-directory: tooling/backoffice-deploy
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build exact tested source without Cloudflare credentials
+        env:
+          BACKOFFICE_SOURCE_READ_TOKEN: ${{ secrets.BACKOFFICE_SOURCE_READ_TOKEN }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_RUN_ID: ${{ inputs.run_id }}
+          RELEASE_TARGET: dev
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: node scripts/prepare-backoffice-direct.mjs --prepare
+      - name: Publish isolated build and verify protected DEV
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BACKOFFICE_DEV_CENTRAL_VERSION: ${{ inputs.dev_central_version }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: node scripts/publish-backoffice-dev.mjs
+      - name: Remove private payload
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/backoffice-private-payload"
+
+  accept_dev:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' && github.ref == 'refs/heads/master' && github.actor_id == '33728924' && inputs.operation == 'publish-prod' && inputs.target == 'prod' && inputs.confirmation == 'PUBLICAR BACKOFFICE PROD' && inputs.pr_number == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: backoffice-cloudflare-development
+    outputs:
+      accepted_sha: ${{ steps.accept.outputs.accepted_sha }}
+      accepted_version: ${{ steps.accept.outputs.accepted_version }}
+      accepted_build_digest: ${{ steps.accept.outputs.accepted_build_digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify active DEV and owner acceptance of this build
+        id: accept
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BACKOFFICE_DEV_CENTRAL_VERSION: ${{ inputs.dev_central_version }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          DEV_ACCEPTANCE: ${{ inputs.dev_acceptance }}
+          DIRECT_RUN_ID: ${{ inputs.run_id }}
+        run: node scripts/accept-backoffice-dev.mjs
+
+  publish_prod:
+    needs: [verify, accept_dev]
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' && github.ref == 'refs/heads/master' && github.actor_id == '33728924' && inputs.operation == 'publish-prod' && inputs.target == 'prod' && inputs.confirmation == 'PUBLICAR BACKOFFICE PROD' && inputs.pr_number == '' && needs.accept_dev.outputs.accepted_sha == inputs.release_sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    environment: backoffice-cloudflare-production
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install trusted controller tooling
+        working-directory: tooling/backoffice-deploy
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Rebuild exact SHA and require byte-for-byte match with accepted DEV
+        env:
+          BACKOFFICE_SOURCE_READ_TOKEN: ${{ secrets.BACKOFFICE_SOURCE_READ_TOKEN }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_RUN_ID: ${{ inputs.run_id }}
+          RELEASE_TARGET: prod
+          ACCEPTED_BUILD_DIGEST: ${{ needs.accept_dev.outputs.accepted_build_digest }}
+        run: node scripts/prepare-backoffice-direct.mjs --prepare
+      - name: Publish approved build and retain protected rollback
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BACKOFFICE_PROD_CENTRAL_VERSION: ${{ inputs.prod_central_version }}
+          BACKOFFICE_PROD_ACCESS_ISSUER: ${{ vars.BACKOFFICE_PROD_ACCESS_ISSUER }}
+          BACKOFFICE_PROD_ACCESS_AUDIENCE: ${{ vars.BACKOFFICE_PROD_ACCESS_AUDIENCE }}
+          BACKOFFICE_PROD_ACCESS_APP_ID: ${{ vars.BACKOFFICE_PROD_ACCESS_APP_ID }}
+          BACKOFFICE_PROD_GOOGLE_ID: ${{ vars.BACKOFFICE_PROD_GOOGLE_ID }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          ACCEPTED_DEV_SHA: ${{ needs.accept_dev.outputs.accepted_sha }}
+          ACCEPTED_DEV_VERSION: ${{ needs.accept_dev.outputs.accepted_version }}
+        run: node scripts/publish-backoffice-prod.mjs
+      - name: Remove private payload
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/backoffice-private-payload"
+
+  auto_dev:
+    if: >-
+      github.repository_id == '1469367994' && github.ref == 'refs/heads/master' && github.actor_id == '33728924' &&
+      ((github.event_name == 'schedule' && vars.BACKOFFICE_DIRECT_AUTO_DEV == 'true') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'auto-dev' && inputs.target == 'dev' && inputs.pr_number == '' && inputs.release_sha == '' && inputs.run_id == ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    environment: backoffice-cloudflare-development
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Select current master with successful artifact-free CI
+        id: selection
+        env:
+          BACKOFFICE_SOURCE_READ_TOKEN: ${{ secrets.BACKOFFICE_SOURCE_READ_TOKEN }}
+        run: node scripts/prepare-backoffice-direct.mjs --select
+      - name: Preserve any open DEV homologation
+        id: live
+        if: steps.selection.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BACKOFFICE_SOURCE_READ_TOKEN: ${{ secrets.BACKOFFICE_SOURCE_READ_TOKEN }}
+          RELEASE_SHA: ${{ steps.selection.outputs.sha }}
+          DIRECT_RUN_ID: ${{ steps.selection.outputs.run_id }}
+        run: node scripts/select-backoffice-dev.mjs --live
+      - name: Install trusted controller tooling
+        if: steps.live.outputs.ready == 'true'
+        working-directory: tooling/backoffice-deploy
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build exact tested candidate in isolation
+        if: steps.live.outputs.ready == 'true'
+        env:
+          BACKOFFICE_SOURCE_READ_TOKEN: ${{ secrets.BACKOFFICE_SOURCE_READ_TOKEN }}
+          RELEASE_SHA: ${{ steps.selection.outputs.sha }}
+          RELEASE_RUN_ID: ${{ steps.selection.outputs.run_id }}
+          RELEASE_TARGET: dev
+        run: node scripts/prepare-backoffice-direct.mjs --prepare
+      - name: Publish and verify protected DEV
+        if: steps.live.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RELEASE_SHA: ${{ steps.selection.outputs.sha }}
+        run: node scripts/publish-backoffice-dev.mjs
+      - name: Remove private payload
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/backoffice-private-payload"
