@@ -7,6 +7,8 @@ import { verifyDevSourceAdmission } from './verify-dev-source-admission.mjs';
 import { executeReviewedTriggerPlan, planReviewedTriggerChanges } from './cloudflare-web-trigger-plan.mjs';
 import { createTriggerProvider } from './cloudflare-web-trigger-provider.mjs';
 
+import { planExactApiRouteCreation,applyExactApiRouteCreation } from './cloudflare-web-route-create.mjs';
+
 const CONTROLLER='EwertonMendes/roteiva-deploy';
 const SOURCE='EwertonMendes/roteiva-web';
 const OWNER='33728924';
@@ -61,7 +63,7 @@ export function dispatchScope(e){
  assert.match(planId??'',/^[a-z][a-z0-9-]{2,60}$/);return {controllerSha,sourceSha,ci,target,planId};
 }
 async function run(e,mode){
- assert.ok(['plan','verify','apply'].includes(mode));
+ assert.ok(['plan','verify','apply','route-plan','route-apply'].includes(mode));
  const scope=dispatchScope(e);
  const {controllerSha,sourceSha,ci,target,planId}=scope;
  const code=github(CONTROLLER,e.GH_TOKEN),sourceApi=github(SOURCE,e.SOURCE_READ_TOKEN);
@@ -83,6 +85,44 @@ async function run(e,mode){
  const descriptorBytes=decode(g,descriptorPath);
  assert.deepEqual(readFileSync(new URL('../'+descriptorPath,import.meta.url)),descriptorBytes);
  const bytes=decode(s,'api/wrangler.jsonc');
+ if(mode==='route-plan'||mode==='route-apply'){
+  assert.equal(target,'prod','DEV has no approved zone; no PROD fallback');
+  const descriptor=JSON.parse(descriptorBytes);
+  exact(descriptor,['schema','sourceSha','configSha256','aggregateCore','route']);
+  assert.equal(descriptor.schema,1);assert.equal(descriptor.sourceSha,sourceSha);
+  assert.equal(descriptor.configSha256,bytesHash(bytes),'Approved source config changed');
+  assert.match(descriptor.aggregateCore,HASH);
+  exact(descriptor.route,['target','zone','worker','version','pattern','baseline']);
+  const route=planExactApiRouteCreation(descriptor.route);
+  const sealed=bytesHash(Buffer.from(JSON.stringify({route:route.digest,sourceSha,controllerSha,ci,descriptor:bytesHash(descriptorBytes)})));
+  if(mode==='route-plan'){
+   assert.ok(!e.CLOUDFLARE_API_TOKEN,'Planner must not have Cloudflare credentials');
+   console.log('ROTEIVA_CLOUDFLARE_ROUTE_PLAN_V1',sealed);return;
+  }
+  assert.equal(sealed,e.APPROVED_DIGEST,'Route digest does not match immutable source and descriptor');
+  assert.equal(e.CLOUDFLARE_ACCOUNT_ID,TARGETS.prod.account);
+  const versionUrl='https://api.cloudflare.com/client/v4/accounts/'+TARGETS.prod.account+'/workers/scripts/'+TARGETS.prod.worker+'/versions/'+route.version;
+  const health=async()=>{
+   const r=await fetch(TARGETS.prod.origin+'/health',{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)});
+   assert.equal(r.status,200,'Canonical API health did not pass');
+  };
+  const authorize=async()=>{
+   await provenance();
+   const response=await fetch(versionUrl,{headers:{Authorization:'Bearer '+e.CLOUDFLARE_API_TOKEN},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});
+   assert.ok(response.ok,'Could not verify the exact prior PROD Worker');
+   const body=await response.json();assert.equal(body.success,true);
+   const v=body.result;assert.equal(v.id,route.version);
+   assert.equal(v.annotations?.['workers/message'],'roteiva-web-prod '+sourceSha+' '+descriptor.aggregateCore,
+    'PROD Worker does not carry the approved source and payload');
+   return route.digest;
+  };
+  await health();
+  await applyExactApiRouteCreation({input:descriptor.route,approvedDigest:route.digest,reauthorize:authorize,token:e.CLOUDFLARE_API_TOKEN});
+  await health();
+  console.log('ROTEIVA_CLOUDFLARE_ROUTE_VERIFIED_V1',sealed);
+  return;
+ }
+
  const p=bindTriggerDescriptor({descriptor:JSON.parse(descriptorBytes),source:JSON.parse(bytes),bytes,...scope});
  await provenance();
  if(mode==='plan'){

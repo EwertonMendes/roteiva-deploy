@@ -5,7 +5,7 @@ const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const MAX_LOG=8*1024*1024, FRESH=15*60*1000;
 const PUBLISHER='.github/workflows/web-cloudflare-direct-dev-scoped.yml';
 const OBSERVER='.github/workflows/web-cloudflare-dev-scoped-readback.yml';
-export const SCOPED_CLOUDFLARE_AUTHORITIES=Object.freeze({
+export const HISTORICAL_AUTHORITIES=Object.freeze({
  [PUBLISHER]:'9d9d964f14efb8b33b9e3cd3ba80696b859ab24b',
  'scripts/web-cloudflare-dev-scoped-guard.mjs':'77e373219c1b312ba4ce3305689dc8a84820bff9',
  'scripts/prepare-web-dev-cloudflare-scope.mjs':'63aeee32f3424535f9a5c85840d797022df03087',
@@ -15,6 +15,14 @@ export const SCOPED_CLOUDFLARE_AUTHORITIES=Object.freeze({
  'scripts/stage-web-cloudflare-scoped.mjs':'405f05871f6d20c915bfc1177a8cfcc7137968cd',
  'scripts/verify-web-provider-partition.mjs':'cef9b9d6c6703fddf75c3239735a65fa1c1a4eec',
  'tooling/backoffice-deploy/package-lock.json':'955278f54da109f5493249110961436c615bf631',
+});
+export const SCOPED_CLOUDFLARE_AUTHORITIES=Object.freeze({
+ ...HISTORICAL_AUTHORITIES,
+ [PUBLISHER]:'6251995ee823aa7b8a9875ce591433ffb54382a7',
+ 'scripts/publish-web-cloudflare-dev-scoped.mjs':'a45adb4561bbd9d6e3f6e32425ab90169a6536fd',
+ 'scripts/web-cloudflare-queue-release.mjs':'684d1b3a9199c7de3f3978319ca0919244d1a261',
+ 'scripts/cloudflare-web-queue-lifecycle.mjs':'9257f6c937f8020048788152359828c42638b902',
+ 'scripts/cloudflare-web-infra-plan.mjs':'8c4a382a34ff7a548660b88380f93abd7a454880',
 });
 const HISTORICAL_DEV_RELEASE=Object.freeze({
  controllerSha:'62f920e1b52185d9787ced8351befa9e091b3a77',
@@ -57,8 +65,9 @@ async function readRun({api,logs,controllerSha,runId,contract,historical}){
  const meta=await api('/actions/workflows/'+contract.path.split('/').at(-1));
  assert.ok(meta.path===contract.path&&meta.state==='active'&&Number.isSafeInteger(meta.id));
  const workflow=await api('/contents/'+contract.path+'?ref='+controllerSha);
- assert.equal(workflow.sha,contract.blob,'Unreviewed scoped Cloudflare workflow blob');
- if(contract===contracts.writer)for(const [path,expected] of Object.entries(SCOPED_CLOUDFLARE_AUTHORITIES)){
+ const approved=historical?HISTORICAL_AUTHORITIES:SCOPED_CLOUDFLARE_AUTHORITIES;
+ assert.equal(workflow.sha,contract===contracts.writer?approved[PUBLISHER]:contract.blob,'Unreviewed scoped Cloudflare workflow blob');
+ if(contract===contracts.writer)for(const [path,expected] of Object.entries(approved)){
   if(path!==contract.path)assert.equal((await api('/contents/'+path+'?ref='+controllerSha)).sha,expected,'Unreviewed scoped Cloudflare writer dependency');
  }
  const runPath='/actions/runs/'+runId,p={runId,controllerSha,workflowId:meta.id},run=await api(runPath);

@@ -70,7 +70,7 @@ export function authorizeRecurringIntent({proof,sourceSha,controllerSha,sourceCi
 // provider readback. No raw digest, single POST acknowledgement, or locally
 // reconstructed proof grants publication authority.
 export async function sequenceRecurringCloudflareProd({requestIntent,reauthorize,readBaseline,verifySealedStage,upload,
- inspectUploaded,readLedger,promote,smoke,checkRollback,now=Date.now}){
+ inspectUploaded,readLedger,promote,activateInfrastructure=async()=>{},smoke,checkRollback,now=Date.now}){
  const authorized=async()=>authorizeRecurringIntent({...requestIntent,proof:await reauthorize(),now:now()});
  const expected=await authorized();
  const baseline=await readBaseline(expected.previous);
@@ -89,6 +89,7 @@ export async function sequenceRecurringCloudflareProd({requestIntent,reauthorize
  assert.equal(await readLedger(expected.previous),ledger);
  const traffic=await promote({version:candidate,previous:expected.previous});
  assert.match(traffic.published,UUID);assert.match(traffic.prior,UUID);
+ await activateInfrastructure(candidate);
  const live=await readBaseline(candidate);
  assert.deepEqual(live,{...baseline,appVersion:candidate});
  await smoke(candidate);

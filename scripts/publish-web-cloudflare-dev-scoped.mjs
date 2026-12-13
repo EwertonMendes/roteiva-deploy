@@ -7,6 +7,8 @@ import { readCloudflareEnvironment, verifyCloudflareDevConfig, verifyCloudflareV
 import { assertScopedStage } from './verify-web-provider-partition.mjs';
 import { authenticatedScopedDevMaster, cloudflareReadOnlyDev, promoteScopedDevExactly, requireExactDevLedger, ACCOUNT, API_ORIGIN, DB, UUID, WORKER } from './web-cloudflare-dev-scoped-guard.mjs';
 
+import { reviewedQueueRelease,openReviewedQueueLifecycle,onlyApprovedNewQueueBindings } from './web-cloudflare-queue-release.mjs';
+
 const SCRIPT='/client/v4/accounts/'+ACCOUNT+'/workers/scripts/'+WORKER;
 const GUARDS=['environment','guard-environment','guard-migrations','guard-secrets','guard-token-scope','reviewed-additive-migrations'];
 const roles=version=>{
@@ -17,11 +19,11 @@ const roles=version=>{
 const normalFile=(p,max=30_000_000)=>{
  const st=lstatSync(p);assert.ok(st.isFile()&&st.nlink===1&&st.size<=max,'Invalid scoped staged file');return readFileSync(p);
 };
-export function verifyUpdatedDevVersion(version,{id,expected,annotation,baseline}){
+export function verifyUpdatedDevVersion(version,{id,expected,annotation,baseline,queuePlan}){
  assert.equal(version.id,id);
  assert.equal(version.annotations?.['workers/message'],annotation);
  verifyCloudflareVersion({version,expected});
- assert.deepEqual(roles(version),roles(baseline),'Cloudflare DEV binding drift');
+ onlyApprovedNewQueueBindings(roles(version),roles(baseline),queuePlan);
  assert.deepEqual(version.resources.script_runtime,baseline.resources.script_runtime,'Cloudflare DEV compatibility changed');
 }
 export function readDevScopedUpload(text,previous){
@@ -47,13 +49,18 @@ export async function publishCloudflareScopedDev(env=process.env){
  phase='host-only scope seal and pinned guards';
  const sealed=()=>assertScopedStage(stage,{provider:'cloudflare',expectedScope:'cloudflare',receipt:partition,meta});
  const pristine=sealed();verifyPrivilegedTools(stage);
- const cfg=JSON.parse(normalFile(join(stage,'api','wrangler.jsonc')));
+ const cfgBytes=normalFile(join(stage,'api','wrangler.jsonc')); const cfg=JSON.parse(cfgBytes);
  const expected=verifyCloudflareDevConfig(cfg,env);
  const read=cloudflareReadOnlyDev(env.CLOUDFLARE_API_TOKEN);
+ const reviewedQueues=reviewedQueueRelease(env,{cfgBytes,target:'dev',sourceSha:partition.sourceSha,previousWorker:wanted});
+ const preConfig=reviewedQueues?.priorConfig??expected;
+ const annotation='roteiva-web-dev '+partition.sourceSha+' '+partition.aggregateCore;
+ const queueFlow=openReviewedQueueLifecycle(reviewedQueues,{token:env.CLOUDFLARE_API_TOKEN,read,script:SCRIPT,annotation,target:'dev',
+  reauthorize:async()=>{assert.deepEqual(await authenticatedScopedDevMaster(env),trusted);assert.deepEqual(sealed(),pristine);}});
  const previous=async()=>{
-  assert.equal(await readCloudflareEnvironment(read,expected),wanted,'Prior canonical DEV version moved');
+  assert.equal(await readCloudflareEnvironment(read,preConfig),wanted,'Prior canonical DEV version moved');
   const v=await read(SCRIPT+'/versions/'+wanted);assert.equal(v.id,wanted);
-  verifyCloudflareVersion({version:v,expected});return v;
+  verifyCloudflareVersion({version:v,expected:preConfig});return v;
  };
  phase='canonical existing DEV Worker';
  const baseline=await previous();
@@ -82,13 +89,14 @@ export async function publishCloudflareScopedDev(env=process.env){
   assert.deepEqual(await previous(),baseline);
   assert.deepEqual(await authenticatedScopedDevMaster(env),trusted);
   assert.deepEqual(sealed(),pristine);
+  phase='prepare reviewed DEV queues before uploading the new Worker';
+  if(queueFlow) await queueFlow.prepare();
   phase='sealed DEV version upload without traffic';
-  const annotation='roteiva-web-dev '+partition.sourceSha+' '+partition.aggregateCore;
   const output=join(owned,'version.ndjson');
   cli([wrangler,'versions','upload','worker.js','--name',WORKER,'--no-bundle','--env','dev','--config','wrangler.jsonc',
     '--message',annotation],api,{...clean,WRANGLER_OUTPUT_FILE_PATH:output},'nontraffic Worker version upload');
   const candidate=readDevScopedUpload(normalFile(output,1_000_000).toString(),wanted);
-  const expectation={id:candidate,expected,annotation,baseline};
+  const expectation={id:candidate,expected,annotation,baseline,queuePlan:reviewedQueues?.plan};
   verifyUpdatedDevVersion(await read(SCRIPT+'/versions/'+candidate),expectation);
   phase='immediate owner scope, provider and D1 verification before traffic';
   assert.deepEqual(await authenticatedScopedDevMaster(env),trusted);assert.deepEqual(sealed(),pristine);
@@ -96,6 +104,8 @@ export async function publishCloudflareScopedDev(env=process.env){
   assert.deepEqual(await previous(),baseline);
   phase='one protected DEV traffic promotion';
   const promoted=await promoteScopedDevExactly({read,token:clean.CLOUDFLARE_API_TOKEN,previous:wanted,candidate});
+  phase='activate reviewed DEV consumers on the exact live Worker';
+  const queueReceipt=queueFlow?await queueFlow.activate(candidate):null;
   phase='DEV live verification and existing-data smoke';
   assert.equal(await readCloudflareEnvironment(read,expected),candidate);
   verifyUpdatedDevVersion(await read(SCRIPT+'/versions/'+candidate),expectation);
@@ -103,6 +113,7 @@ export async function publishCloudflareScopedDev(env=process.env){
   cli(['scripts/smoke-environment.mjs','dev'],owned,{PATH:env.PATH,HOME:owned},'read-only DEV runtime smoke');
   assert.equal(await readCloudflareEnvironment(read,expected),candidate);
   assert.deepEqual(await authenticatedScopedDevMaster(env),trusted);
+  if(queueReceipt)console.log('ROTEIVA_WEB_QUEUE_LIFECYCLE_DEV_V1',JSON.stringify(queueReceipt));
   console.log('ROTEIVA_WEB_CLOUDFLARE_SCOPED_DEV_V1',partition.sourceSha,partition.root,partition.aggregateCore,promoted.version,promoted.rollback);
  }finally{rmSync(owned,{recursive:true,force:true});}
 }

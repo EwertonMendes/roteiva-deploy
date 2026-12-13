@@ -1,25 +1,46 @@
-# Protected Cloudflare trigger reconciliation
+# Protected Cloudflare queues, crons and routes without artifacts
 
-This workflow is a separate infrastructure stage sharing the Web release mutex.
-It does not change normal Web releases, Firebase, DNS, Worker versions, D1 or
-storage. It does not upload or download build artifacts.
+The regular code-only deployment keeps its existing defaults when no
+infrastructure plan is supplied. The new release paths run in the existing
+environment mutexes and preserve Cloudflare/Firebase approvals and receipts.
 
-A workflow dispatch takes a reviewed descriptor from
-`infra/approved/cloudflare-triggers/<plan_id>.json`. The descriptor contains
-schema 1, an exact reviewed source master SHA, its Wrangler file SHA-256, and
-the before/desired states by environment. The existing CI owner and source
-admission are rechecked after protected approval and before each write.
-The plan prints its digest without Cloudflare credentials; the provider stage
-must reproduce the same digest. The no-op verification stage cannot write.
-Production uses the existing approval gate and accepts only no-change
-verification at this stage. DEV apply defaults off. A skipped requested
-verification/apply is a workflow failure, not a successful deployment.
+## Queues and crons coupled to the Worker release
 
-Scope: full cron-list edits and settings for existing, exact queue consumers.
-The generic adapter also handles updates to reviewed exact existing routes, but
-the application workflow has no DEV DNS zone and does not authorize production
-mutations in this version. Queue creation, route creation, producer binding
-publication and canonical release admission are not implemented by this workflow.
-No automated deletion, cross-account zone access or traffic cutover is allowed.
-A partial or uncertain write stops the pipeline; inspect live state before a
-new reviewed plan. Do not re-run blindly.
+A controller-owned descriptor at
+`infra/approved/cloudflare-queue-releases/<plan_id>.json` pins:
+`schema` (1), `target`, `sourceSha`, `previousWorker`, `configSha256`
+(the exact sealed staged Wrangler file), `beforeQueues`, and optional
+`beforeCrons` (the full verified previous schedule set). The desired state is
+read from the same sealed configuration already used for Worker publication.
+Use `bindCloudflareQueueRelease` in the review-only controller to calculate its
+`reviewedDigest`; enter it as `queue_plan_digest`. When these inputs are supplied,
+the release requires the first attempt, same repository owner, current master,
+and the environment's explicit enable flag. Do not log the full descriptor.
+
+The authenticated writer verifies the old app and D1 state, then creates only
+reviewed, absent queues and DLQs before version upload. It verifies the uploaded
+bindings, promotes the one exact Worker, attaches new consumers, and applies the
+complete reviewed cron set. Every transition is read back. No queue is adopted,
+renamed, deleted or retried after an uncertain response. PROD requires current
+accepted DEV for the same source and equivalent desired settings; enable flags
+remain off until protected DEV evidence is reviewed. A failed infrastructure
+stage prevents the normal release receipt; inspect provider state before
+dispatching anything again. For an existing consumer-only update, use the
+separate snapshot reconciliation stage (existing protected DEV apply; PROD
+verification-only until that transition is separately enabled).
+
+## Exact new routes
+
+The protected `cloudflare-web-triggers.yml` workflow accepts `route-plan` and
+`route-apply`. Review a descriptor at
+`infra/approved/cloudflare-triggers/<plan_id>.json` with
+`schema`, `sourceSha`, `configSha256` (exact private source Wrangler file),
+`aggregateCore` (accepted recurring PROD payload), and `route` containing the
+target, zone, worker, live version, literal pattern and full route baseline.
+Generate the immutable digest in `route-plan` without Cloudflare credentials.
+Apply requires that digest, protected PROD approval, the existing version
+annotation, exact active Worker, active zone and no overlapping route.
+DEV never gets zone permissions or falls back to PROD. The path audit and
+runtime health checks do not require DNS changes, broad routes, or a new domain.
+An Actions mutex does not protect against concurrent dashboard writes; the
+controller must be the exclusive ordinary writer for these resources.

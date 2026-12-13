@@ -11,6 +11,8 @@ import { releasePartitionFromFullStage } from './verify-web-provider-partition.m
 import { verifyRecurringCfProdAuthority } from './verify-web-cloudflare-recurring-prod-authority.mjs';
 import { promoteRecurringProdVersion, recurringProdMessage, exactSingleVersion, sequenceRecurringCloudflareProd, credentialedAppConfig } from './web-cloudflare-recurring-prod.mjs';
 
+import { reviewedQueueRelease,openReviewedQueueLifecycle } from './web-cloudflare-queue-release.mjs';
+
 const API_BASE='https://api.roteiva.com';
 const DB=OBSERVED_DB;
 const URL_ROOT='https://api.cloudflare.com';
@@ -87,10 +89,17 @@ async function run(){
  };
  phase='sealed production payload';
  await verifySealedStage(review.prod);
- const original=()=>json(join(stage,'api','wrangler.jsonc'));
+ const cfgBytes=regular(join(stage,'api','wrangler.jsonc'));
+ const original=()=>JSON.parse(cfgBytes);
  const dst=verifyStagedProdConfig(original(),e);
  const uploadConfig=credentialedAppConfig(original());
  const api=cloudflareRead(token);
+ const reviewedQueues=reviewedQueueRelease(e,{cfgBytes,target:'prod',sourceSha:review.prod.sourceSha,previousWorker:e.PREVIOUS_PROD_WORKER});
+ const preConfig=reviewedQueues?{...dst,queues:reviewedQueues.priorConfig.queues,triggers:reviewedQueues.priorConfig.triggers}:dst;
+ const queueFlow=openReviewedQueueLifecycle(reviewedQueues,{token,read:api,script:apiRoot+'/workers/scripts/'+APP,
+  annotation:recurringProdMessage(review.prod.sourceSha,review.prod.aggregateCore),target:'prod',
+  reauthorize:async()=>{assert.deepEqual(await reauthorize(),review);await verifySealedStage(review.prod);}});
+ let queueReceipt=null;
  const owned=mkdtempSync(join(scratch,'web-prod-current-worker-only-'));
  let retainedDeployment;
  try{
@@ -123,7 +132,7 @@ async function run(){
   assert.deepEqual(migration.pendingMigrations,[]);
   guard('guard-environment');
   await checkPublicMcp();
-  const before=await observeProd(api,dst,{appVersion:e.PREVIOUS_PROD_WORKER});
+  const before=await observeProd(api,preConfig,{appVersion:e.PREVIOUS_PROD_WORKER});
   const versionPathSet=apiRoot+'/workers/scripts/'+APP+'/deployments';
   retainedDeployment=exactSingleVersion((await api(versionPathSet)).deployments?.[0],e.PREVIOUS_PROD_WORKER);
   const mcpSmoke=async candidate=>{
@@ -136,15 +145,17 @@ async function run(){
   };
   const result=await sequenceRecurringCloudflareProd({
    requestIntent, reauthorize,
-   readBaseline:version=>observeProd(api,dst,{appVersion:version,previousSecrets:before.secrets}),
+   readBaseline:version=>observeProd(api,version===e.PREVIOUS_PROD_WORKER?preConfig:dst,{appVersion:version,previousSecrets:before.secrets}),
    verifySealedStage:async expected=>{
     const result=await verifySealedStage(expected);
     for(const path of copied)assert.deepEqual(regular(join(owned,path)),regular(join(stage,path)));
+    assert.deepEqual(regular(join(stage,'api','wrangler.jsonc')),cfgBytes);
     assert.deepEqual(json(configPath),credentialedAppConfig(original()));
     return result;
    },
    readLedger,
    upload:async message=>{
+    if(queueFlow){phase='prepare reviewed PROD queues without moving traffic';await queueFlow.prepare();}
     phase='exact version-only Worker upload';
     const out=join(owned,'wrangler-new-version.ndjson');
     cli([wrangler,'versions','upload','worker.js','--name',APP,'--no-bundle','--env','prod','--config','wrangler-upload.json',
@@ -161,6 +172,9 @@ async function run(){
     assert.equal(exactSingleVersion((await api(versionPathSet)).deployments?.[0],previous),retainedDeployment);
     return promoteRecurringProdVersion({token,version,previous});
    },
+   activateInfrastructure:async candidate=>{
+    if(queueFlow){phase='attach reviewed PROD consumers to the exact live version';queueReceipt=await queueFlow.activate(candidate);}
+   },
    smoke:async candidate=>{phase='canonical app health, ledger and active MCP';await mcpSmoke(candidate);},
    checkRollback:async ({traffic,candidate,previous})=>{
     const [latest,rollback]=(await api(versionPathSet)).deployments;
@@ -170,6 +184,7 @@ async function run(){
    },
   });
   assert.match(result.workerVersion,UUID);
+  if(queueReceipt)console.log('ROTEIVA_WEB_QUEUE_LIFECYCLE_PROD_V1',JSON.stringify(queueReceipt));
   console.log('ROTEIVA_WEB_CLOUDFLARE_RECURRING_PROD_V1 '+JSON.stringify(result));
  }finally{rmSync(owned,{recursive:true,force:true});}
 }
