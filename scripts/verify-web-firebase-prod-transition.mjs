@@ -11,6 +11,9 @@ const ID=/^[1-9][0-9]{0,14}$/;
 const accepted='ROTEIVA_WEB_DEV_ACCEPTED_V1';
 const firebase='ROTEIVA_WEB_FIREBASE_DEV_V1';
 const cloudflare='ROTEIVA_WEB_CLOUDFLARE_PROD_V1';
+const firebaseHosting='ROTEIVA_WEB_FIREBASE_DEV_HOSTING_V1';
+const DEV_FIREBASE=Object.freeze({controller:'f972b38a7b4d67007387c610526573252144e161',workflowBlob:'65ffa3558c1fce9c068ba7b51e0f316a916bc960',runId:'49137491503',
+  releaseId:'1797181246736000',versionId:'c15eeaf96f406e7c',previousReleaseId:'1797104107202000',previousVersionId:'ae544d2ba1534a0c',hostingDigest:'6a2e92053de730f0706f9cb49b944eb3968e823aa660406b34d1581400ad92bd'});
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 function parse(log, prefix) {
@@ -58,13 +61,21 @@ export async function verifiedDevAcceptance({api,logs,acceptRunId,sourceSha,cont
   const [sha,devCore,hostingRunId,workerVersion]=values;
   assert.ok(sha===sourceSha && SHA256.test(devCore) && ID.test(hostingRunId) && UUID.test(workerVersion),
     'DEV acceptance does not identify the requested exact source');
-  const publicReceipt=await checkedLogs({...base,runId:hostingRunId,workflowFile:'firebase-release.yml',
+  assert.equal(hostingRunId,DEV_FIREBASE.runId,'Accepted DEV run is not the specifically reviewed Firebase historical producer');
+  const pinned=await api('/contents/.github/workflows/firebase-release.yml?ref='+DEV_FIREBASE.controller);
+  assert.equal(pinned.sha,DEV_FIREBASE.workflowBlob,'Historical Firebase protected workflow blob changed');
+  // Controller commit immutably pins the entire original provider-publish tree and cannot be supplied by the caller.
+  const publicReceipt=await checkedLogs({...base,controllerSha:DEV_FIREBASE.controller,runId:hostingRunId,workflowFile:'firebase-release.yml',
     jobName:'Publish exact Firebase DEV from isolated stage (trusted WIF)',
     gateStep:'Publish only the canonical DEV Hosting site, then verify app and Storybook bytes'});
   const fv=parse(publicReceipt,firebase);
   assert.ok(fv.length===3 && fv[0]===sourceSha && fv[1]===devCore && SHA256.test(fv[2]),
     'Firebase DEV publication and accepted evidence disagree');
-  return {sourceSha,devCore,hostingRunId,workerVersion,devFirebaseDigest:fv[2]};
+  const hosting=parse(publicReceipt,firebaseHosting);
+  assert.deepEqual(hosting,[sourceSha,DEV_FIREBASE.releaseId,DEV_FIREBASE.versionId,DEV_FIREBASE.previousReleaseId,
+    DEV_FIREBASE.previousVersionId,DEV_FIREBASE.hostingDigest],'Immutable Firebase DEV Hosting evidence does not match accepted source');
+  return {sourceSha,devCore,hostingRunId,workerVersion,devFirebaseDigest:fv[2],devHostingDigest:DEV_FIREBASE.hostingDigest,
+    devHostingRelease:DEV_FIREBASE.releaseId,devHostingVersion:DEV_FIREBASE.versionId};
 }
 
 export async function verifiedProdWorker({api,logs,workerRunId,sourceSha,prodCore,controllerSha}) {
@@ -82,7 +93,7 @@ export async function verifiedProdWorker({api,logs,workerRunId,sourceSha,prodCor
 
 async function main(){
   const {GH_TOKEN:token,GITHUB_SHA:controllerSha,RELEASE_SHA:sourceSha,DEV_ACCEPT_RUN:acceptRunId,
-    PROD_WORKER_RUN:workerRunId,EXPECTED_CORE:prodCore}=process.env;
+    WORKER_PROD_RUN:workerRunId,EXPECTED_CORE:prodCore}=process.env;
   assert.ok(token,'No read-only controller credential');
   const api=async path=>{
     const res=await fetch('https://api.github.com'+REPO+path,{redirect:'error',
