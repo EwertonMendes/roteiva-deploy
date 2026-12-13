@@ -42,7 +42,9 @@ test('direct Firebase PROD workflow requires manual exact inputs, fresh proof an
   const wf=readFileSync(new URL('../.github/workflows/firebase-release.yml',import.meta.url),'utf8');
   const a=wf.indexOf('\n  direct-firebase-prod-evidence:\n'), b=wf.indexOf('\n  direct-firebase-prod:\n',a);
   assert.ok(a>0 && b>a);
-  const pre=wf.slice(a,b), write=wf.slice(b);
+  const stop=wf.indexOf('\n  verify-direct-prod-readiness:\n',b);
+  assert.ok(stop>b);
+  const pre=wf.slice(a,b), write=wf.slice(b,stop);
   assert.match(pre,/github\.event_name == 'workflow_dispatch'/);
   assert.match(pre,/inputs\.operation == 'direct-firebase-prod' && inputs\.target == 'production'/);
   assert.match(pre,/inputs\.confirmation == 'DEPLOY ROTEIVA PROD'/);
@@ -52,7 +54,11 @@ test('direct Firebase PROD workflow requires manual exact inputs, fresh proof an
   assert.match(write,/environment: firebase-production/);
   assert.match(write,/RELEASE_PROFILE: active-mcp-candidate/);
   assert.ok(write.indexOf('verify-firebase-prod-observation.mjs')<write.indexOf('uses: google-github-actions/auth'));
-  assert.match(write,/VERIFY|verify-prod-ready/);
+  assert.match(pre,/inputs\.direct_firebase_phase == 'publish-hosting'/);
+  assert.match(write,/inputs\.direct_firebase_phase == 'publish-hosting'/);
+  assert.doesNotMatch(write,/prepare-index|publish-rules|--only firestore/);
+  assert.ok(write.indexOf('guard-prod-firebase-hosting-cutover.mjs')<write.indexOf('--only hosting:roteiva-web-prod'));
+  assert.match(write,/if \[ "\$decision" = already-live \]; then/);
   assert.match(write,/--only hosting:roteiva-web-prod --project roteiva-web-prod/);
   assert.doesNotMatch(write,/--force|CLOUDFLARE_API_TOKEN|upload-artifact|hosting:roteiva-site/);
 });
