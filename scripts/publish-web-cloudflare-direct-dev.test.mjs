@@ -177,3 +177,13 @@ test('classifies the exact unapproved Storybook dot marker without printing path
   assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>assert.fail()),error=>
     /known dot marker not yet approved/.test(error.message)&&!error.message.includes('.nojekyll'));
 });
+
+test('Wrangler dry-run checks identical payload bytes in disposable scratch, never in the sealed stage',()=>{
+  const args=dockerArgs({kind:'compile',cache:'/tmp/test/cache',data:'/tmp/test/source',uid:1001,gid:1001,env:pure});
+  const command=args.at(-1);
+  assert.match(command,/cmp release-output\/package\/api\/package-lock.json api\/package-lock.json/);
+  assert.match(command,/mktemp -d \/tmp\/web-wrangler-check/);
+  assert.match(command,/cp -a release-output\/package\/api "\$dry"/);
+  assert.match(command,/\/stage\/api\/node_modules\/\.bin\/wrangler deploy worker\.js.*--dry-run/);
+  assert.doesNotMatch(command,/cd release-output\/package\/api/);
+});
