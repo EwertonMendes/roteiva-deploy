@@ -7,6 +7,8 @@ const controllerId = 1469367994;
 const ownerId = 33728924;
 const workerWorkflow = 'web-cloudflare-direct-dev.yml';
 const workerJob = 'Publish sealed Cloudflare Web DEV';
+const workerGate = 'Guard, publish and verify the approved DEV Worker from host-sealed bytes';
+const workerWorkflowBlob = '132dbc28bf063dd5b1c129c36d47c8718bcbced1';
 const runPattern = /^[1-9][0-9]{0,14}$/;
 const shaPattern = /^[a-f0-9]{40}$/;
 const corePattern = /^[a-f0-9]{64}$/;
@@ -31,6 +33,8 @@ export async function requireWebDevWorker({api,logs,runId,sourceSha,core,control
   const workflow=await api('/actions/workflows/'+workerWorkflow);
   assert.ok(workflow.state==='active' && workflow.path==='.github/workflows/'+workerWorkflow && Number.isSafeInteger(workflow.id),
     'Missing reviewed direct DEV Worker workflow');
+  const reviewed = await api('/contents/.github/workflows/'+workerWorkflow+'?ref='+controllerSha);
+  assert.equal(reviewed.sha,workerWorkflowBlob,'Cloudflare DEV workflow changed; review this exact pair before publishing');
   const path='/actions/runs/'+runId;
   const run=await api(path);
   assert.ok(run.id===Number(runId) && run.workflow_id===workflow.id && run.head_sha===controllerSha &&
@@ -46,6 +50,8 @@ export async function requireWebDevWorker({api,logs,runId,sourceSha,core,control
   const [job]=matches;
   assert.ok(matches.length===1 && job.status==='completed' && job.conclusion==='success' && job.head_sha===controllerSha &&
     Number.isSafeInteger(job.id) && job.id>0,'Missing exact protected Cloudflare DEV job');
+  const gate=job.steps?.filter(step=>step.name===workerGate)??[];
+  assert.ok(gate.length===1 && gate[0].status==='completed' && gate[0].conclusion==='success','Trusted live Worker postflight did not pass');
   const version=workerMarker(await logs(job.id),sourceSha,core);
   const after=await api(path);
   assert.ok(after.run_attempt===run.run_attempt && after.conclusion==='success','Worker run changed during verification');
