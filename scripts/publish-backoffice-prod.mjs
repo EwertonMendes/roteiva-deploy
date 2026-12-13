@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {releaseBindings} from './prepare-backoffice-direct.mjs';
 import {execFileSync} from 'node:child_process';
 import {appendFileSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -155,8 +156,7 @@ async function main(){
  const dns=await api(dnsPath);
  validateDns(dns,existing);
  const config=deployConfig(sha,c);
- check(Number.isSafeInteger(receipt.artifactId)&&/^sha256:[a-f0-9]{64}$/.test(receipt.zipDigest),'Invalid PROD artifact receipt');
- Object.assign(config.vars,{BACKOFFICE_ARTIFACT_ID:String(receipt.artifactId),BACKOFFICE_ARTIFACT_DIGEST:receipt.zipDigest});
+ Object.assign(config.vars,releaseBindings(receipt));
  const wrangler=fileURLToPath(new URL('../tooling/backoffice-deploy/node_modules/wrangler/bin/wrangler.js',import.meta.url));
  const runWrangler=args=>execFileSync(process.execPath,[wrangler,...args,'--config','deploy.json','--no-bundle'],{cwd:dir,env:{...process.env,CLOUDFLARE_ACCOUNT_ID:account,WRANGLER_SEND_METRICS:'false',WRANGLER_WRITE_LOGS:'false',CI:'true'},stdio:'pipe',timeout:300000,encoding:'utf8'});
  if(existing){
