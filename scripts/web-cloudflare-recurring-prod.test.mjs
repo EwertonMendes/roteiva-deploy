@@ -80,7 +80,7 @@ test('controller must be exact workflow/master/owner first-attempt',()=>{
 });
 
 import {credentialedAppConfig} from './web-cloudflare-recurring-prod.mjs';
-import {validateRecurringWriterMarker} from './observe-web-cloudflare-recurring-prod.mjs';
+import {inspectRecurringCfProduction,validateRecurringWriterMarker} from './observe-web-cloudflare-recurring-prod.mjs';
 test('privileged config carries only the approved PROD section, never dynamic commands or asset paths',()=>{
  const prod={name:'roteiva-api-prod',account_id:'836f81609b80e6b75be8e33d80c59dd5',vars:{ENVIRONMENT:'prod'}};
  const staged={main:'worker.js',compatibility_date:'2026-10-17',env:{prod,dev:{build:{command:'synthetic-denied'}}}};
@@ -99,4 +99,40 @@ test('observer binds exact recurring writer JSON; old trial identity and extra f
  for(const tampered of [{sourceSha:'f4d1ba0882de987ff38a9bd79253f34e54638c5b'},
   {target:'dev'},{workerVersion:'raw'},{newField:'no'},{reproRunId:'49137130383'}])
   assert.throws(()=>validateRecurringWriterMarker({...marker,...tampered},expected));
+});
+
+test('independent observation checks live and retained Worker, unchanged runtime/MCP and canonical ledger',async()=>{
+ const issuer='roteiva-mcp-issuer-prod',mcp='roteiva-mcp-prod', app='roteiva-api-prod';
+ const issuerId='c65f5654-a102-4845-8442-69d993dfb6f2',mcpId='eef2ef91-7208-4708-a165-4bcabc2c0d33';
+ const db='082ca9da-af45-4162-a581-ed2c8c1938cb';
+ const migration='0001_fixture.sql';
+ let ledgerReads=0;
+ const exactBindings=[
+  {name:'CONNECT_PROJECT_RENEWAL_DB',type:'d1',id:'ea4637b0-5021-4f3e-9d8b-39c44366d30d'},
+  {name:'DB',type:'d1',id:db},
+  {name:'CONNECT_FULL_ISSUER',type:'service',service:issuer,entrypoint:'ConnectTechnicalFullIssuer',environment:'production'},
+  ...Object.entries({ENVIRONMENT:'prod',FIREBASE_PROJECT_ID:'roteiva-web-prod',ROTEIVA_MCP_ENABLED:'true',CONNECT_FULL_RENEWAL_ENABLED:'true'})
+   .map(([name,text])=>({name,text,type:'plain_text'})),
+ ];
+ const mk=(different=false,wrongLedger=false)=>async path=>{
+  if(path.endsWith('/scripts/'+app+'/deployments'))return {deployments:[active(last,next),active(first,before)]};
+  if(path.endsWith('/scripts/'+issuer+'/deployments'))return {deployments:[active(first,issuerId)]};
+  if(path.endsWith('/scripts/'+mcp+'/deployments'))return {deployments:[active(first,mcpId)]};
+  if(path.endsWith('/scripts/'+app+'/versions/'+next))return {id:next,annotations:{'workers/message':'roteiva-web-prod '+source+' '+core},
+   resources:{bindings:exactBindings,script_runtime:{compatibility_date:'2026-10-17'}}};
+  if(path.endsWith('/scripts/'+app+'/versions/'+before))return {id:before,
+   resources:{bindings:different?exactBindings.slice(1):exactBindings,script_runtime:{compatibility_date:'2026-10-17'}}};
+  if(path.endsWith('/workers/domains?service='+app))return [{service:app,hostname:'api.roteiva.com'}];
+  if(path.endsWith('/workers/domains?service='+issuer))return [];
+  if(path.endsWith('/workers/domains?service='+mcp))return [{service:mcp,hostname:'mcp.roteiva.com'}];
+  if(path.endsWith('/scripts/'+mcp+'/schedules'))return {schedules:[{cron:'17 3 * * *'}]};
+  if(path.endsWith('/d1/database/'+db+'/query')){ledgerReads++;return [{name:wrongLedger?'0002_mismatch.sql':migration}];}
+  assert.fail('Unexpected provider read');
+ };
+ const read=mk();
+ const input={current:next,previous:before,readCurrent:read,readPrevious:read,expected:proof.prod,
+  source:[{name:migration,type:'file'}],publicGet:async url=>url.endsWith('/health')?{status:'ok',environment:'prod'}:{resource:'https://mcp.roteiva.com/mcp'}};
+ assert.match(await inspectRecurringCfProduction(input),/^[a-f0-9]{64}$/); assert.equal(ledgerReads,2);
+ await assert.rejects(inspectRecurringCfProduction({...input,readPrevious:mk(true)}),/bindings changed/);
+ await assert.rejects(inspectRecurringCfProduction({...input,readCurrent:mk(false,true)}),/D1 ledger differs/);
 });
