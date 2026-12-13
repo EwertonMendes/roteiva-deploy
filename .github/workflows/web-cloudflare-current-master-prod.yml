@@ -113,6 +113,7 @@ jobs:
       - name: Install exact reviewed tooling and runner policy with no provider credentials
         run: |
           test "$(git hash-object scripts/prepare-web-prod-direct.mjs)" = '6601960a4bf983ffba69dff5765d23068c5302af'
+          test "$(git hash-object tooling/backoffice-deploy/package.json)" = '86163fca990d9c7a6ffdafb6f62e8dea5ae243b9'
           test "$(git hash-object tooling/backoffice-deploy/package-lock.json)" = '955278f54da109f5493249110961436c615bf631'
           npm ci --prefix tooling/backoffice-deploy --ignore-scripts --no-audit --no-fund
       - name: Rebuild exact active-MCP bytes without provider credentials
