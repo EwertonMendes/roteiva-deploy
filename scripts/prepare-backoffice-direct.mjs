@@ -164,13 +164,33 @@ function checkout(path, sha, token) {
   check(privateRun('git', ['rev-parse', 'HEAD'], {cwd: path, env}, 'revision check') === sha, 'Private checkout SHA mismatch');
 }
 
+export function validateRegistryLock(lock) {
+  check(lock?.lockfileVersion === 3 && lock.packages && Object.hasOwn(lock.packages, ''), 'Invalid reviewed Backoffice dependency lock');
+  for (const [name, entry] of Object.entries(lock.packages)) {
+    if (name === '') continue;
+    let url;
+    try { url = new URL(entry.resolved); } catch { throw Error('Backoffice dependency lacks reviewed registry origin'); }
+    check(url.origin === 'https://registry.npmjs.org' && !url.username && !url.password &&
+      !url.search && !url.hash && /^sha512-[a-zA-Z0-9+/]+={0,2}$/.test(entry.integrity ?? '') && entry.link !== true,
+    'Backoffice dependency is not an integrity-pinned npm registry file');
+  }
+}
+
 function compile(path, receipt) {
+  try {
+    lstatSync(join(path, '.npmrc'));
+    throw Error('Project npm configuration requires independent controller review');
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  validateRegistryLock(JSON.parse(regular(join(path, 'package-lock.json'), 10_000_000)));
   const common = ['run', '--rm', '--user', process.getuid() + ':' + process.getgid(), '--cap-drop=ALL',
     '--security-opt=no-new-privileges', '--mount', 'type=bind,src=' + path + ',dst=/source', '--workdir', '/source',
     '--env', 'HOME=/tmp', '--env', 'CI=true', '--env', 'WRANGLER_SEND_METRICS=false',
     '--env', 'GITHUB_REPOSITORY=' + SOURCE, '--env', 'GITHUB_REPOSITORY_ID=' + SOURCE_ID, '--env', 'SOURCE_SHA=' + receipt.sha];
   const options = {env: {PATH: process.env.PATH, HOME: process.env.HOME}};
-  privateRun('docker', [...common, IMAGE, 'npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], options, 'dependency install');
+  privateRun('docker', [...common, IMAGE, 'npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund',
+    '--registry=https://registry.npmjs.org', '--userconfig=/dev/null', '--globalconfig=/dev/null'], options, 'dependency install');
   const targets = receipt.target === 'prod' ? ' && node scripts/package-release.mjs prod' : '';
   privateRun('docker', [...common, '--network=none', IMAGE, 'sh', '-euc',
     'npm test && npm run build && npm run build:worker && node scripts/package-release.mjs dev' + targets], options, 'isolated build');
@@ -204,7 +224,7 @@ async function main() {
   }
   const receipt = await verifySourceRun({api, sha, target, runId, prNumber});
   if (mode === '--verify') return output({sha, run_id: receipt.runId});
-  check(mode === '--prepare', 'Unrecognized direct build mode');
+  check(['--prepare','--verify-build'].includes(mode), 'Unrecognized direct build mode');
   const path = mkdtempSync(join(tmp, 'backoffice-source-'));
   try {
     checkout(path, sha, token);
@@ -217,13 +237,16 @@ async function main() {
     let candidate = dev;
     if (target === 'prod') {
       candidate = readBuild(join(root, 'release-prod'), receipt);
-      check(digestPattern.test(acceptedDigest ?? '') && candidate.buildDigest === dev.buildDigest &&
+      check(candidate.buildDigest === dev.buildDigest, 'Rebuilt PROD and DEV payloads differ');
+      if (mode === '--prepare') check(digestPattern.test(acceptedDigest ?? '') &&
         dev.buildDigest === acceptedDigest, 'Rebuilt PROD payload does not match accepted live DEV');
     }
     const verified = await verifySourceRun({api, sha, target, runId, prNumber});
     check(receipt.attempt === verified.attempt, 'Backoffice CI attempt changed during build');
-    publishFiles(tmp, candidate.payload, {...receipt, transport: 'direct',
+    if (mode === '--prepare') publishFiles(tmp, candidate.payload, {...receipt, transport: 'direct',
       controlFingerprint: candidate.controlFingerprint, buildDigest: candidate.buildDigest});
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+      'Backoffice verified private build: `' + sha + '` / ' + target + '\n\nPayload: `' + candidate.buildDigest + '`\n');
     output({build_digest: candidate.buildDigest});
   } finally {
     rmSync(path, {force: true, recursive: true});
