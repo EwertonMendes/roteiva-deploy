@@ -1,0 +1,58 @@
+name: Observe scoped Cloudflare Web DEV without writes
+run-name: DEV | Observe exact scoped Cloudflare Worker and D1
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        type: string
+        required: true
+      source_ci_run:
+        type: string
+        required: true
+      master_partition_run:
+        type: string
+        required: true
+      worker_publish_run:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: firebase-release-identity-development
+  queue: max
+jobs:
+  observe:
+    name: Observe exact scoped Cloudflare Web DEV without writes
+    if: >-
+      vars.ROTEIVA_WEB_DEV_SCOPED_CLOUDFLARE_OBSERVER_ENABLED == 'true' &&
+      vars.ROTEIVA_WEB_DEV_SCOPED_CLOUDFLARE_ENABLED != 'true' &&
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.ref == 'refs/heads/master' && github.actor_id == '33728924' &&
+      github.triggering_actor == 'EwertonMendes'
+    runs-on: ubuntu-latest
+    environment: cloudflare-development
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Test read-only scoped evidence and provider controls
+        run: node --test scripts/verify-web-cloudflare-dev-scoped-readback.test.mjs
+      - name: Verify live scoped Worker, D1 and public DEV health
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          RELEASE_SHA: ${{ inputs.sha }}
+          SOURCE_CI_RUN: ${{ inputs.source_ci_run }}
+          PARTITION_RUN: ${{ inputs.master_partition_run }}
+          WORKER_RUN: ${{ inputs.worker_publish_run }}
+        run: node scripts/observe-web-cloudflare-dev-scoped.mjs
