@@ -1,0 +1,48 @@
+name: Cloudflare DEV trigger fixture preflight (read-only)
+on:
+  workflow_dispatch:
+    inputs:
+      controller_sha:
+        required: true
+        type: string
+      fixture_nonce:
+        description: "Owner-generated unpredictable 128-bit lowercase hex suffix"
+        required: true
+        type: string
+      confirmation:
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: web-cloudflare-trigger-fixture-dev
+  cancel-in-progress: false
+jobs:
+  preflight:
+    name: Prove reserved fixture scope without provider writes
+    if: >-
+      vars.ROTEIVA_WEB_CLOUDFLARE_TRIGGER_FIXTURE_PREFLIGHT_ENABLED == 'true' &&
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      github.repository_id == '1469367994' && github.repository == 'EwertonMendes/roteiva-deploy' &&
+      github.ref == 'refs/heads/master' && github.actor == 'EwertonMendes' &&
+      github.triggering_actor == 'EwertonMendes' && github.sha == inputs.controller_sha &&
+      inputs.confirmation == 'VERIFY DISPOSABLE ROTEIVA DEV TRIGGER FIXTURE READ ONLY'
+    environment: cloudflare-development
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.15.0'
+      - name: Verify same-account DEV fixture absence (GET only)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_CONTROLLER: ${{ inputs.controller_sha }}
+          FIXTURE_NONCE: ${{ inputs.fixture_nonce }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/cloudflare-web-trigger-fixture-preflight.mjs
