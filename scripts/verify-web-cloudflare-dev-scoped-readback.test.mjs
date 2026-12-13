@@ -112,3 +112,42 @@ test('live observer requires stable canonical version, exact previous rollback, 
  await assert.rejects(()=>observeScopedDevLive(live({badHealth:true})),/health/);
  await assert.rejects(()=>observeScopedDevLive(live({changed:true})),/changed/);
 });
+
+function historicalFixture(){
+ const f=fixture(), archived='62f920e1b52185d9787ced8351befa9e091b3a77',src='b99eb31fd1a74aa649dfe5d4586422cd7a2ea58d';
+ const ci='49148743738',partRun='49149411602',writerRun='49149823645';
+ const path='/actions/runs/'+writerRun, oldPath='/actions/runs/102';
+ const p='b2eba19c1f339bc9a48ae82b4a3c14e1949346c01d56e5d3224ef8818708dabc';
+ const c='c32caf1440e5af30b6db1f4718d23c99030dd524443ee9819dd0e439e907e802';
+ const v='b902c8bc-9397-48b8-9e07-f9a3add0a3c1', r='cc1b310d-3a2c-47a8-a82d-1190ad0e7ea7';
+ f.cfg={...f.cfg,sourceSha:src,ciRunId:ci,partitionRunId:partRun,workerRunId:writerRun};
+ Object.assign(f.proofs.admission,{sourceSha:src,expectedMaster:src,runId:ci});
+ Object.assign(f.proofs.partition,{sourceSha:src,root:p,aggregateCore:c});
+ f.sourceRef.object.sha=src;
+ for(const [k,val] of Object.entries(f.ctlRows)){
+   if(k.startsWith(oldPath))f.ctlRows[k.replace(oldPath,path)]=val;
+   if(k.startsWith('/contents/')&&k.includes('?ref=')&&!k.includes('scoped-readback.yml'))f.ctlRows[k.replace(ctl,archived)]=val;
+ }
+ Object.assign(f.ctlRows[path],{id:Number(writerRun),head_sha:archived});
+ const jobs=f.ctlRows[path+'/attempts/1/jobs?per_page=100'].jobs;
+ Object.assign(jobs[0],{id:151193924396,head_sha:archived});
+ Object.assign(jobs[1],{id:151194019339,head_sha:archived});
+ f.logs[151194019339]='ROTEIVA_WEB_CLOUDFLARE_SCOPED_DEV_V1 '+[src,p,c,v,r].join(' ');
+ f.logs[31]='ROTEIVA_WEB_CLOUDFLARE_SCOPED_DEV_OBSERVED_V1 '+[src,p,c,writerRun,v,ledger].join(' ');
+ return {...f,path,v};
+}
+test('continues only one immutable historical scoped writer and requires fresh current independent observation',async()=>{
+ let f=historicalFixture();
+ const p=await verifyScopedDevCloudflareObservation(f.cfg);
+ assert.equal(p.version,f.v);assert.equal(p.workerRunId,'49149823645');
+ f=historicalFixture();f.ctlRows[f.path].run_attempt=2;
+ await assert.rejects(()=>verifyScopedDevCloudflareObservation(f.cfg),/exact observed attempt/);
+ f=historicalFixture();f.ctlRows[f.path+'/attempts/1/jobs?per_page=100'].jobs[1].id=999;
+ await assert.rejects(()=>verifyScopedDevCloudflareObservation(f.cfg));
+ f=historicalFixture();f.logs[151194019339]=f.logs[151194019339].replace(f.v,active);
+ await assert.rejects(()=>verifyScopedDevCloudflareObservation(f.cfg),/specifically reviewed live proof/);
+ f=historicalFixture();f.ctlRows['/actions/runs/103'].head_sha='62f920e1b52185d9787ced8351befa9e091b3a77';
+ await assert.rejects(()=>verifyScopedDevCloudflareObservation(f.cfg),/Unverified/);
+ f=historicalFixture();f.cfg.partitionRunId='405';
+ await assert.rejects(()=>verifyScopedDevCloudflareObservation(f.cfg),/Unverified/);
+});
