@@ -47,7 +47,7 @@ test('host rejects staged alias or independently different digest',t=>{
   assert.throws(()=>verifyPilotStage(root,'b'.repeat(64),()=>receipt),/Unexpected core receipt/);
   assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>({...receipt,core:{sha256:'b'.repeat(64)}})),/core digest parity/);
   symlinkSync(join(root,'worker.js'),join(root,'alias.js'));
-  assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>receipt),/file inventory and safety/);
+  assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>receipt),/staged symbolic link/);
 });
 
 const env={CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_D1_DATABASE_ID:db,API_BASE_URL:apiBase};
@@ -116,7 +116,7 @@ test('allows only the existing core-hashed dist/.nojekyll marker, not other dot 
   const receipt={sourceSha:PILOT.sha,core:{sha256:PILOT.core},storybook:{owner:'firebase-hosting',sha256:'c'.repeat(64)}};
   assert.equal(verifyPilotStage(root,PILOT.core,()=>receipt),receipt);
   writeFileSync(join(root,'dist','.env'),'UNSAFE');
-  assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>receipt),/file inventory and safety/);
+  assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>receipt),/staged core hidden path/);
 });
 
 test('reads exactly five public build keys privately and rejects extra masked fields',async()=>{
@@ -167,4 +167,13 @@ test('host reports only bounded stage/category plus core count and hashes on par
     sourceSha:PILOT.sha,core:{files:186,sha256:'d'.repeat(64)},
   })),error=>/core digest parity.*files=186.*observed=d{64}.*expected=[a-f0-9]{64}/.test(error.message)&&
     !error.message.includes('secret-candidate-path'));
+});
+
+test('classifies the exact unapproved Storybook dot marker without printing paths',t=>{
+  const root=mkdtempSync(join(tmpdir(),'web-storybook-hidden-test-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  mkdirSync(join(root,'dist','storybook'),{recursive:true});
+  writeFileSync(join(root,'dist','storybook','.nojekyll'),'');
+  assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>assert.fail()),error=>
+    /known dot marker not yet approved/.test(error.message)&&!error.message.includes('.nojekyll'));
 });
