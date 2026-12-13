@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, lstatSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { assertScopedStage } from './verify-web-provider-partition.mjs';
 
 const entries = ['index.html','iframe.html','index.json','roteiva-storybook.json'];
 const docsRoot = 'dist/storybook/';
@@ -89,10 +90,35 @@ export function guardFirebaseStage({stage,target,sourceSha,expectedCore}) {
     manifest.target === target && manifest.sourceSha === sourceSha && manifest.projectId === lane.project,
   'Release staging identity mismatch');
   assert.deepEqual(manifest.files,files,'Release inventory does not match files on disk');
-  const hashByPath = new Map(files.map(f=>[f.path,f.sha256]));
-  assert.ok(controls.every(path=>hashByPath.has(path)),'Missing Firebase stage inputs');
   const core = sha(JSON.stringify({...manifest,files:files.filter(f=>!f.path.startsWith(docsRoot))}));
   assert.equal(core,expectedCore,'Fresh staging differs from reviewed target-mode rehearsal');
+  return checkedFirebaseBytes({stage,target,sourceSha,core,files});
+}
+
+export function guardScopedFirebaseDevStage({stage,masterProof,ownerStorybook}){
+  const target='dev', {admission,partition}=masterProof;
+  assert.equal(admission.mode,'reviewed-master-dev');
+  assert.equal(admission.gitRef,'refs/heads/master');
+  assert.equal(admission.prNumber,'');
+  assert.equal(admission.sourceSha,admission.expectedMaster);
+  assert.equal(masterProof.scopeVerified,true);
+  assert.equal(masterProof.disposition,'verification-only-no-provider-write');
+  assert.equal(partition.target,target);
+  assert.equal(partition.profile,'normal-dev');
+  assert.equal(partition.sourceSha,admission.sourceSha);
+  assert.ok(lstatSync(stage).isDirectory(),'Expected a physical scoped staging directory');
+  const sourceSha=admission.sourceSha;
+  const meta={source:'EwertonMendes/roteiva-web',sourceRepositoryId:sourceId,sourceSha,target,
+    projectId:'roteiva-web-dev',workerName:'roteiva-api-dev',d1DatabaseName:'roteiva-drive-dev',billing:null};
+  const scope=assertScopedStage(stage,{provider:'firebase',expectedScope:'firebase',receipt:partition,meta,pinnedStorybook:ownerStorybook});
+  const guarded=checkedFirebaseBytes({stage,target,sourceSha,core:partition.aggregateCore,files:inventory(stage,target)});
+  return {...guarded,partitionRoot:scope.root,ownerStorybook};
+}
+
+function checkedFirebaseBytes({stage,target,sourceSha,core,files}){
+  const lane=getFirebaseLane(target);
+  const hashByPath=new Map(files.map(f=>[f.path,f.sha256]));
+  assert.ok(controls.every(path=>hashByPath.has(path)),'Missing Firebase stage inputs');
   const config = json(stage,'firebase.json');
   assert.ok(Object.keys(config).every(k=>['hosting','firestore',target === 'dev' ? 'emulators' : 'auth'].includes(k)) &&
     Object.keys(config.hosting??{}).every(k=>['public','ignore','redirects','rewrites','headers','site'].includes(k)) &&
