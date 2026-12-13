@@ -80,6 +80,29 @@ jobs:
           PR_NUMBER: ${{ inputs.pr_number }}
         run: node scripts/prepare-backoffice-direct.mjs --verify
 
+  verify_build:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' && github.ref == 'refs/heads/master' && github.actor_id == '33728924' && inputs.operation == 'verify'
+    runs-on: ubuntu-latest
+    environment: backoffice-source-read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Compile and inspect the exact tested source without Cloudflare credentials
+        env:
+          BACKOFFICE_SOURCE_READ_TOKEN: ${{ secrets.BACKOFFICE_SOURCE_READ_TOKEN }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_RUN_ID: ${{ inputs.run_id }}
+          RELEASE_TARGET: ${{ inputs.target }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: node scripts/prepare-backoffice-direct.mjs --verify-build
+
+
   publish_dev:
     needs: verify
     if: github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' && github.ref == 'refs/heads/master' && github.actor_id == '33728924' && inputs.operation == 'publish-dev' && inputs.target == 'dev' && inputs.confirmation == 'PUBLICAR BACKOFFICE DEV'
@@ -184,7 +207,7 @@ jobs:
   auto_dev:
     if: >-
       github.repository_id == '1469367994' && github.ref == 'refs/heads/master' && github.actor_id == '33728924' &&
-      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'auto-dev' && inputs.target == 'dev' && inputs.pr_number == '' && inputs.release_sha == '' && inputs.run_id == ''))
+      ((github.event_name == 'schedule' && vars.BACKOFFICE_DIRECT_AUTO_DEV == 'true') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'auto-dev' && inputs.target == 'dev' && inputs.pr_number == '' && inputs.release_sha == '' && inputs.run_id == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 22
     environment: backoffice-cloudflare-development
