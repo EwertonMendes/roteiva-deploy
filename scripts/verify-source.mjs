@@ -15,10 +15,14 @@ const INTEGRATED_GATE_BLOB = '3b0629efe2dea388da02cb14bd57729a1c562cb4';
 const INTEGRATED_E2E_GATE_BLOB = 'a4d2756d9615f474341511339d2ec18871919483';
 const INTEGRATED_LOCAL_ONLY_GATE_BLOB = 'eb838ae301e8b6dec70cb52bd95063a129ce3000';
 const INTEGRATED_GATE_BLOBS = new Set([INTEGRATED_GATE_BLOB, INTEGRATED_E2E_GATE_BLOB, INTEGRATED_LOCAL_ONLY_GATE_BLOB]);
+// Web #352 retains the same release check while producing no deployment artifact.
+const CHECKS_ONLY_GATE_BLOB = '3dde4361db436f9ed25ff785deb6cb1ad7fd328d';
+export const isChecksOnlyGateWorkflow = blob => blob === CHECKS_ONLY_GATE_BLOB;
 export const INTEGRATED_GATE_JOB = 'Release | essential checks and immutable package';
 export const isIntegratedGateWorkflow = blob => INTEGRATED_GATE_BLOBS.has(blob);
 const WORKFLOW_BLOBS = new Set([
   ...INTEGRATED_GATE_BLOBS,
+  CHECKS_ONLY_GATE_BLOB,
   FAST_GATE_BLOB,
   TIMEOUT_ONLY_GATE_BLOB,
   'd0f88c91e973838b4cda1bf49e956fcd9e1804a1',
@@ -49,7 +53,7 @@ const FAST_REQUIRED_JOBS = [
 
 export function requiredGateJobs(blob) {
   if (!isReviewedGateWorkflow(blob)) throw new Error('Unreviewed release gate workflow');
-  if (isIntegratedGateWorkflow(blob)) return [INTEGRATED_GATE_JOB];
+  if (isIntegratedGateWorkflow(blob) || isChecksOnlyGateWorkflow(blob)) return [INTEGRATED_GATE_JOB];
   return [FAST_GATE_BLOB, TIMEOUT_ONLY_GATE_BLOB, 'd0f88c91e973838b4cda1bf49e956fcd9e1804a1'].includes(blob) ? FAST_REQUIRED_JOBS : REQUIRED_JOBS;
 }
 
@@ -88,7 +92,7 @@ export async function verifySource({ api, requestedSha, publicProbe, integratedD
   requireThat(isReviewedGateWorkflow(revision.sha), 'The release workflow implementation requires controller review.');
 
   const integrated = isIntegratedGateWorkflow(revision.sha);
-  requireThat(!integrated || repository.private === true, 'Integrated packages require a private source.');
+  requireThat(!(integrated || isChecksOnlyGateWorkflow(revision.sha)) || repository.private === true, 'Integrated packages require a private source.');
   const isBound = (candidate, event) => candidate?.head_sha === requestedSha &&
     candidate.event === event && candidate.head_branch === BRANCH && candidate.workflow_id === GATE_WORKFLOW_ID &&
     candidate.head_repository?.id === SOURCE_ID && candidate.repository?.id === SOURCE_ID;

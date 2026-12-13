@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { GATE_WORKFLOW_PATH, INTEGRATED_GATE_JOB, isIntegratedGateWorkflow } from './verify-source.mjs';
+import { GATE_WORKFLOW_PATH, INTEGRATED_GATE_JOB, isIntegratedGateWorkflow, isChecksOnlyGateWorkflow } from './verify-source.mjs';
 
 const SOURCE = 'EwertonMendes/roteiva-web';
 const OWNER_ID = 33_728_924;
@@ -42,15 +42,16 @@ async function verifyMergedPrivateMaster(api, sha) {
   assert.ok(eligible(pr) && pr.merged === true && pr.merged_by?.id === OWNER_ID,
     'The source PR does not match the approved merge policy');
   const gate = await api('/contents/' + GATE_WORKFLOW_PATH + '?ref=' + sha);
-  assert.ok(isIntegratedGateWorkflow(gate.sha),
+  assert.ok(isIntegratedGateWorkflow(gate.sha) || isChecksOnlyGateWorkflow(gate.sha),
     'The reusable source quality workflow requires independent review');
+  return isChecksOnlyGateWorkflow(gate.sha);
 }
 
 export async function verifyNoUploadDryReceipt({ api, jobLogs, requestedSha, rehearsalRunId, target = 'dev' }) {
   assert.ok(validTarget(target), 'Invalid rehearsal target');
   assert.match(requestedSha, SHA, 'Supply the exact master SHA');
   assert.match(rehearsalRunId, RUN_ID, 'Supply the source rehearsal run ID');
-  await verifyMergedPrivateMaster(api, requestedSha);
+  const checksOnly = await verifyMergedPrivateMaster(api, requestedSha);
   const metadata = await api('/actions/workflows/' + WORKFLOW);
   assert.equal(metadata.path, PATH);
   assert.equal(metadata.state, 'active');
@@ -85,11 +86,20 @@ export async function verifyNoUploadDryReceipt({ api, jobLogs, requestedSha, reh
       matched[0].conclusion === expected, 'Unexpected source rehearsal step result: ' + name);
   };
   const baseline = requiredJob('Reviewed source quality without packaging / ' + INTEGRATED_GATE_JOB);
-  for (const name of ['Verify source and select allowed artifact targets',
-    'Type checks and isolated D1 migration rehearsal', 'Isolated Firestore and essential browser smoke',
-    'Validate both builds when no release is authorized']) stepStatus(baseline, name, 'success');
-  for (const name of ['Build and seal the checked revision', 'Store immutable DEV artifact (private source)',
-    'Store immutable PROD artifact (private source)']) stepStatus(baseline, name, 'skipped');
+  const scopeStep=checksOnly ? 'Verify source and select scoped local build checks' : 'Verify source and select allowed artifact targets';
+  for (const name of [scopeStep, 'Type checks and isolated D1 migration rehearsal',
+    'Isolated Firestore and essential browser smoke', 'Validate both builds when no release is authorized']) {
+    stepStatus(baseline, name, 'success');
+  }
+  const legacySteps=['Build and seal the checked revision', 'Store immutable DEV artifact (private source)',
+    'Store immutable PROD artifact (private source)'];
+  if(checksOnly) {
+    stepStatus(baseline, 'Compile and check provider configuration locally (no archive or upload)', 'skipped');
+    stepStatus(baseline, 'Remove validation-only staging after checks', 'success');
+    assert.ok(!baseline.steps.some(step=>legacySteps.includes(step.name)), 'Checks-only rehearsal included a legacy packaging step');
+  } else {
+    for (const name of legacySteps) stepStatus(baseline, name, 'skipped');
+  }
 
   const job = requiredJob('compare');
   assert.notEqual(job.id, baseline.id);
