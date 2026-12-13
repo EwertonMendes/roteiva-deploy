@@ -4,6 +4,7 @@ run-name: >-
   ${{ github.event_name == 'pull_request' && format('Validate release policies (PR #{0})', github.event.pull_request.number) ||
       (github.event_name == 'schedule' || inputs.operation == 'auto-dev') && 'Check and deploy ready release' ||
       inputs.operation == 'verify' && 'Verify Firebase deploy permissions' ||
+      inputs.operation == 'verify-direct-dev-identity' && 'Verify existing identity for direct Firebase DEV' ||
       inputs.operation == 'preview' && 'Deploy PR preview' ||
       inputs.operation == 'fast-dev' && 'Publish fast PR test build (DEV only)' ||
       inputs.operation == 'site' && 'Deploy institutional website' ||
@@ -29,7 +30,7 @@ on:
         type: choice
         required: true
         default: verify
-        options: [verify, release, auto-dev, preview, fast-dev, site, observability, qa-infra]
+        options: [verify, release, auto-dev, preview, fast-dev, site, observability, qa-infra, verify-direct-dev-identity]
       pr_number:
         description: Optional same-repository PR number (DEV only)
         required: false
@@ -130,6 +131,57 @@ jobs:
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
         run: node scripts/verify-firebase-identity.mjs
 
+
+  verify-direct-dev-identity:
+    name: Verify existing Firebase DEV identity for direct release without writes
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.ref == 'refs/heads/master' && github.actor_id == '33728924' &&
+      github.triggering_actor == 'EwertonMendes' &&
+      inputs.operation == 'verify-direct-dev-identity' && inputs.target == 'development' &&
+      vars.ROTEIVA_WEB_FIREBASE_DIRECT_DEV_IDENTITY_PROBE_ENABLED == 'true' &&
+      inputs.pr_number == '' && inputs.sha == '' && inputs.package_run_id == '' && inputs.confirmation == '' &&
+      !inputs.worker_only && !inputs.firestore_only && !inputs.frontend_only && !inputs.domain_cutover &&
+      !inputs.mcp_activate && !inputs.mcp_stage && !inputs.billing_schema &&
+      inputs.mcp_retention == 'preserve'
+    runs-on: ubuntu-latest
+    environment: firebase-development
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Reject mismatched Firebase DEV project and service account before WIF
+        env:
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test "$FIREBASE_PROJECT_ID" = roteiva-web-dev
+          [[ "$SERVICE_ACCOUNT" == *@roteiva-web-dev.iam.gserviceaccount.com ]]
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: identity
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.FIREBASE_PROJECT_ID }}
+          token_format: access_token
+          access_token_lifetime: 600s
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Verify direct Firebase DEV permissions and cross-environment isolation
+        env:
+          ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
+          TARGET: development
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+        run: node scripts/verify-direct-firebase-identity.mjs
 
   preflight:
     name: Verify immutable master SHA, CI and artifact provenance
