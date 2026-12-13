@@ -16,6 +16,19 @@ export const SCOPED_CLOUDFLARE_AUTHORITIES=Object.freeze({
  'scripts/verify-web-provider-partition.mjs':'cef9b9d6c6703fddf75c3239735a65fa1c1a4eec',
  'tooling/backoffice-deploy/package-lock.json':'955278f54da109f5493249110961436c615bf631',
 });
+const HISTORICAL_DEV_RELEASE=Object.freeze({
+ controllerSha:'62f920e1b52185d9787ced8351befa9e091b3a77',
+ sourceSha:'b99eb31fd1a74aa649dfe5d4586422cd7a2ea58d',ciRunId:'49148743738',
+ partitionRunId:'49149411602',workerRunId:'49149823645',attempt:1,
+ writerJob:151194019339,authJob:151193924396,
+ partitionRoot:'b2eba19c1f339bc9a48ae82b4a3c14e1949346c01d56e5d3224ef8818708dabc',
+ aggregateCore:'c32caf1440e5af30b6db1f4718d23c99030dd524443ee9819dd0e439e907e802',
+ version:'b902c8bc-9397-48b8-9e07-f9a3add0a3c1',rollback:'cc1b310d-3a2c-47a8-a82d-1190ad0e7ea7',
+});
+const allowHistoricalWriter=args=>{
+ const p=HISTORICAL_DEV_RELEASE;
+ return args.controllerSha!==p.controllerSha&&['sourceSha','ciRunId','partitionRunId','workerRunId'].every(k=>args[k]===p[k])?p:null;
+};
 const contracts=Object.freeze({
  writer:{path:PUBLISHER,blob:SCOPED_CLOUDFLARE_AUTHORITIES[PUBLISHER],job:'Publish exact Cloudflare-only DEV scope from reviewed current master',
    step:'Verify sealed scope, exact current DEV infrastructure and canonical live application version',
@@ -39,7 +52,7 @@ const scopedRun=(r,p)=>r?.id===Number(p.runId)&&r.workflow_id===p.workflowId&&r.
  r.head_sha===p.controllerSha&&r.head_branch==='master'&&r.actor?.id===OWNER&&r.triggering_actor?.id===OWNER&&
  r.event==='workflow_dispatch'&&r.status==='completed'&&r.conclusion==='success'&&Number.isSafeInteger(r.run_attempt)&&r.run_attempt>0;
 
-async function readRun({api,logs,controllerSha,runId,contract}){
+async function readRun({api,logs,controllerSha,runId,contract,historical}){
  assert.match(runId,ID);
  const meta=await api('/actions/workflows/'+contract.path.split('/').at(-1));
  assert.ok(meta.path===contract.path&&meta.state==='active'&&Number.isSafeInteger(meta.id));
@@ -51,6 +64,7 @@ async function readRun({api,logs,controllerSha,runId,contract}){
  const runPath='/actions/runs/'+runId,p={runId,controllerSha,workflowId:meta.id},run=await api(runPath);
  assert.ok(scopedRun(run,p),'Unverified run, owner, controller or conclusion');
  const attempt=run.run_attempt;
+ if(historical)assert.equal(attempt,historical.attempt,'Historical scoped writer must be its exact observed attempt');
  const inventory=await api(runPath+'/attempts/'+attempt+'/jobs?per_page=100');
  assert.ok(inventory.total_count===(contract.requiredJob?2:1)&&inventory.jobs?.length===inventory.total_count);
  const selected=(name)=>{
@@ -59,8 +73,9 @@ async function readRun({api,logs,controllerSha,runId,contract}){
     job.conclusion==='success'&&Number.isSafeInteger(job.id)&&job.id>0,'Exact successful scoped Cloudflare job required');
   return job;
  };
- if(contract.requiredJob)selected(contract.requiredJob);
+ const auth=contract.requiredJob?selected(contract.requiredJob):null;
  const job=selected(contract.job),steps=job.steps?.filter(s=>s.name===contract.step);
+ if(historical){assert.equal(auth?.id,historical.authJob);assert.equal(job.id,historical.writerJob);}
  assert.ok(steps?.length===1&&steps[0].conclusion==='success'&&steps[0].status==='completed','Exact protected verification step must succeed');
  assert.equal((await api(runPath+'/artifacts?per_page=1')).total_count,0,'Scoped Cloudflare proof must not transport artifacts');
  const values=fields(await logs(job.id),contract);
@@ -83,18 +98,26 @@ export async function verifyScopedDevCloudflarePublication(args){
  await current(args);
  const {id,owner,full_name,default_branch}=await api('');
  assert.ok(id===REPO&&owner?.id===OWNER&&full_name==='EwertonMendes/roteiva-deploy'&&default_branch==='master');
+ const historical=allowHistoricalWriter(args);
  let admit=args.verifyMaster;
- if(!admit)({verifyMasterDevPartitionRelease:admit}=await import('./verify-web-dev-master-partition-receipt.mjs'));
+ if(!admit){
+   const m=await import('./verify-web-dev-master-partition-receipt.mjs');
+   admit=historical?m.verifyMasterDevPartitionForContinuation:m.verifyMasterDevPartitionRelease;
+ }
+ assert.equal(typeof admit,'function','Reviewed immutable Cloudflare continuation verifier is not installed');
  const proof=await admit({api,sourceApi,logs,controllerSha,sourceSha,ciRunId,partitionRunId});
  assert.ok(proof.admission?.mode==='reviewed-master-dev'&&proof.admission.sourceSha===sourceSha&&
    proof.admission.gitRef==='refs/heads/master'&&proof.admission.expectedMaster===sourceSha&&
    String(proof.admission.runId)===ciRunId&&proof.partition?.sourceSha===sourceSha&&proof.partition.target==='dev'&&
    proof.scopeVerified===true&&proof.disposition==='verification-only-no-provider-write');
- const writer=await readRun({...args,runId:workerRunId,contract:contracts.writer});
+ const writer=await readRun({...args,controllerSha:historical?.controllerSha??controllerSha,runId:workerRunId,contract:contracts.writer,historical});
  const [sha,partitionRoot,aggregateCore,version,rollback]=writer.values;
  assert.equal(sha,sourceSha);assert.match(partitionRoot,HASH);assert.match(aggregateCore,HASH);
  assert.deepEqual([partitionRoot,aggregateCore],[proof.partition.root,proof.partition.aggregateCore]);
  assert.match(version,UUID);assert.match(rollback,UUID);assert.notEqual(version,rollback);
+ if(historical)assert.deepEqual([partitionRoot,aggregateCore,version,rollback],
+  [historical.partitionRoot,historical.aggregateCore,historical.version,historical.rollback],
+  'Historical writer differs from the specifically reviewed live proof');
  await current(args);
  return {sourceSha,partitionRoot,aggregateCore,version,rollback,workerRunId,writerCompleted:writer.finished};
 }
