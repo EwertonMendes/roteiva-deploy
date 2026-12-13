@@ -14,7 +14,7 @@ on:
         description: Verify staged bytes, prepare indexes, publish rules, or publish Hosting.
         type: choice
         required: true
-        options: [verify, prepare-index, publish-rules, publish-hosting]
+        options: [verify, verify-identity, prepare-index, publish-rules, publish-hosting]
       source_sha:
         description: Exact reviewed private master commit.
         type: string
@@ -48,13 +48,108 @@ jobs:
           node-version: '22'
       - run: node --test scripts/guard-web-firebase-stage.test.mjs scripts/read-firebase-dev-convergence.test.mjs
 
+  verify-source:
+    name: Verify isolated Firebase DEV build only
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.actor_id == '33728924' && github.triggering_actor == 'EwertonMendes' && github.ref == 'refs/heads/master' &&
+      inputs.operation == 'verify'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: source-read
+    permissions:
+      contents: read
+    env:
+      RELEASE_SHA: ${{ inputs.source_sha }}
+      RELEASE_TARGET: dev
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Rebuild exact private revision without destination credentials
+        id: bundle
+        env:
+          SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
+          REHEARSAL_RUN_ID: ${{ inputs.rehearsal_run }}
+          ROTEIVA_WEB_PUBLIC_BUILD_CONFIG: ${{ secrets.ROTEIVA_WEB_PUBLIC_BUILD_CONFIG }}
+        run: node scripts/prepare-web-dev-direct.mjs
+      - name: Verify exact inputs and DEV-only Storybook without provider authentication
+        env:
+          STAGE: ${{ steps.bundle.outputs.stage_path }}
+          EXPECTED_CORE: ${{ steps.bundle.outputs.core_sha256 }}
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/web-firebase-receipt.json"
+          node scripts/guard-web-firebase-stage.mjs seal "$STAGE" "$receipt"
+          node --input-type=module -e 'import {readFileSync} from "node:fs"; const r=JSON.parse(readFileSync(process.argv[1],"utf8")); console.log("ROTEIVA_WEB_FIREBASE_DEV_VERIFY_V1",r.sourceSha,r.core,r.firebaseDigest);' "$receipt"
+      - name: Remove private sealed stage
+        if: always()
+        env:
+          STAGE: ${{ steps.bundle.outputs.stage_path }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$STAGE" ]]; then
+            [[ "$STAGE" == "$RUNNER_TEMP"/web-direct-dev-*/sealed-stage && -d "$STAGE" && ! -L "$STAGE" ]]
+            rm -rf -- "$STAGE"
+          fi
+          rm -f -- "$RUNNER_TEMP/web-firebase-receipt.json"
+
+  verify-identity:
+    name: Verify existing Firebase DEV Workload Identity only
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
+      github.actor_id == '33728924' && github.triggering_actor == 'EwertonMendes' && github.ref == 'refs/heads/master' &&
+      inputs.operation == 'verify-identity'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: firebase-development
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - name: Reject mismatched configured Firebase development identity before OIDC
+        env:
+          PROJECT: ${{ vars.FIREBASE_PROJECT_ID }}
+          SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test "$PROJECT" = roteiva-web-dev
+          [[ "$SERVICE_ACCOUNT" == *@roteiva-web-dev.iam.gserviceaccount.com ]]
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: identity
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.FIREBASE_PROJECT_ID }}
+          token_format: access_token
+          access_token_lifetime: 600s
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Read and verify only existing DEV permissions and cross-project isolation
+        env:
+          ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          TARGET: development
+        run: node scripts/verify-firebase-identity.mjs
+
   firebase-dev:
     name: Verify or publish only Firebase DEV
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository_id == '1469367994' &&
       github.actor_id == '33728924' && github.triggering_actor == 'EwertonMendes' && github.ref == 'refs/heads/master' &&
       vars.ROTEIVA_WEB_FIREBASE_DIRECT_DEV_ENABLED == 'true' &&
-      (inputs.operation == 'verify' || inputs.confirmation == 'PUBLICAR FIREBASE DEV')
+      (inputs.operation == 'prepare-index' || inputs.operation == 'publish-rules' || inputs.operation == 'publish-hosting') &&
+      inputs.confirmation == 'PUBLICAR FIREBASE DEV'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: firebase-development
@@ -88,11 +183,7 @@ jobs:
         env:
           SOURCE_READ_TOKEN: ${{ secrets.SOURCE_READ_TOKEN }}
           REHEARSAL_RUN_ID: ${{ inputs.rehearsal_run }}
-          DEV_FIREBASE_KEY: ${{ vars.FIREBASE_DEV_WEB_API_KEY }}
-          PRODUCTION_BILLING_ENABLED: ${{ vars.PRODUCTION_BILLING_ENABLED }}
-          PRODUCTION_BILLING_CHECKOUT_ENABLED: ${{ vars.PRODUCTION_BILLING_CHECKOUT_ENABLED }}
-          PRODUCTION_BILLING_PIX_ENABLED: ${{ vars.PRODUCTION_BILLING_PIX_ENABLED }}
-          PRODUCTION_BILLING_PUBLIC_ROLLOUT_ENABLED: ${{ vars.PRODUCTION_BILLING_PUBLIC_ROLLOUT_ENABLED }}
+          ROTEIVA_WEB_PUBLIC_BUILD_CONFIG: ${{ secrets.ROTEIVA_WEB_PUBLIC_BUILD_CONFIG }}
         run: node scripts/prepare-web-dev-direct.mjs
       - name: Rehash trusted Firebase stage and seal exact bytes before OIDC
         env:
@@ -111,7 +202,6 @@ jobs:
         working-directory: tooling/firebase-deploy
         run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
-        if: inputs.operation != 'verify'
         id: identity
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -123,7 +213,6 @@ jobs:
           create_credentials_file: true
           export_environment_variables: true
       - name: Verify the existing workload identity is scoped to this Firebase project
-        if: inputs.operation != 'verify'
         env:
           ACCESS_TOKEN: ${{ steps.identity.outputs.access_token }}
           TARGET: development
@@ -186,6 +275,14 @@ jobs:
           done
           echo 'Hosting write may exist but exact live bytes were not verified; do not mark release successful' >&2
           exit 1
-      - name: Remove private temporary logs
+      - name: Remove private sealed stage and temporary logs
         if: always()
-        run: rm -f -- "$RUNNER_TEMP/web-firebase-receipt.json" "$RUNNER_TEMP/web-firebase-command.log"
+        env:
+          STAGE: ${{ steps.bundle.outputs.stage_path }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$STAGE" ]]; then
+            [[ "$STAGE" == "$RUNNER_TEMP"/web-direct-dev-*/sealed-stage && -d "$STAGE" && ! -L "$STAGE" ]]
+            rm -rf -- "$STAGE"
+          fi
+          rm -f -- "$RUNNER_TEMP/web-firebase-receipt.json" "$RUNNER_TEMP/web-firebase-command.log"
