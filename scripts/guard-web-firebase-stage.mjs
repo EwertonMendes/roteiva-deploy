@@ -55,6 +55,29 @@ function inventory(root,target) {
   return result.sort((a,b)=>a.path.localeCompare(b.path));
 }
 
+function checkHostingSettings(hosting) {
+  const record = (value, keys) => value && Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).every(k=>keys.includes(k));
+  const string = value => typeof value === 'string' && value.length > 0 && value.length <= 3000;
+  const staticPath = value => string(value) && value.startsWith('/') && !value.startsWith('//') && !value.includes('\\');
+  const source = item => string(item.source ?? item.regex) && (item.source===undefined)!==(item.regex===undefined);
+  for(const key of ['ignore','redirects','rewrites','headers']){
+    if(hosting[key]!==undefined) assert.ok(Array.isArray(hosting[key]) && hosting[key].length<=200,
+      'Unsupported nested Firebase Hosting configuration');
+  }
+  assert.ok((hosting.ignore??[]).every(string), 'Unreviewed Firebase Hosting ignore setting');
+  assert.ok((hosting.rewrites??[]).every(item=>record(item,['source','regex','destination']) &&
+    source(item) && staticPath(item.destination)),
+  'Only local static Hosting rewrites are allowed; functions, Cloud Run, dynamic links and nested hooks are forbidden');
+  assert.ok((hosting.redirects??[]).every(item=>record(item,['source','regex','destination','type']) &&
+    source(item) && string(item.destination) && [301,302].includes(item.type)),
+  'Unreviewed Firebase Hosting redirect setting');
+  assert.ok((hosting.headers??[]).every(item=>record(item,['source','regex','headers']) && source(item) &&
+    Array.isArray(item.headers) && item.headers.length<=100 &&
+    item.headers.every(header=>record(header,['key','value']) && string(header.key) && string(header.value))),
+  'Unreviewed Firebase Hosting nested header or hook');
+}
+
 export function guardFirebaseStage({stage,target,sourceSha,expectedCore}) {
   const lane = getFirebaseLane(target);
   assert.match(sourceSha,sha1,'Invalid staged source SHA');
@@ -74,6 +97,7 @@ export function guardFirebaseStage({stage,target,sourceSha,expectedCore}) {
     Object.keys(config.hosting??{}).every(k=>['public','ignore','redirects','rewrites','headers','site'].includes(k)) &&
     config.hosting?.public === 'dist' && config.hosting?.site === lane.project,
   'Unexpected Firebase Hosting project, lifecycle hook or config');
+  checkHostingSettings(config.hosting);
   assert.deepEqual(config.firestore,{rules:'firestore.rules',indexes:'firestore.indexes.json'},'Unexpected Firestore paths or hooks');
   const app = json(stage,'dist/roteiva-build.json');
   assert.ok(app.sha === sourceSha && app.environment === target && app.projectId === lane.project &&
@@ -99,6 +123,7 @@ export function safeFirebaseConfig(stage,target,mode) {
   if(mode==='rules') return {firestore:{rules:'firestore.rules'}};
   assert.equal(mode,'hosting','Unexpected deployment phase');
   assert.equal(hosting.site,lane.project);
+  checkHostingSettings(hosting);
   return {hosting};
 }
 
