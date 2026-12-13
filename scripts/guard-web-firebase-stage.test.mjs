@@ -103,3 +103,28 @@ test('index phase submits only canonical create, never deletes or retries ambigu
   await assert.rejects(firebaseReadClient('dev',token,()=>assert.fail('cross-target GET sent'))(
     new URL('https://firebaserules.googleapis.com/v1/projects/roteiva-web-prod/releases/cloud.firestore')),/destination/);
 });
+
+test('Hosting requires same-source Worker receipt pinned to the same controller revision', async ()=>{
+  const {requireWebDevWorker}=await import('./require-web-dev-worker.mjs');
+  const core='b'.repeat(64), controllerSha='c'.repeat(40);
+  const version='e1234567-1234-1234-1234-123456789abc';
+  const run={id:31,workflow_id:12,head_sha:controllerSha,head_branch:'master',event:'workflow_dispatch',status:'completed',
+    conclusion:'success',repository:{id:1469367994},head_repository:{id:1469367994},actor:{id:33728924},
+    triggering_actor:{id:33728924},run_attempt:1};
+  const methods={
+    '/actions/workflows/web-cloudflare-direct-dev.yml':{id:12,path:'.github/workflows/web-cloudflare-direct-dev.yml',state:'active'},
+    '/actions/workflows/12/runs?branch=master&event=workflow_dispatch&per_page=10':{workflow_runs:[run]},
+    '/actions/runs/31':run,
+    '/actions/runs/31/attempts/1/jobs?per_page=25':{jobs:[{id:9,name:'Publish sealed Cloudflare Web DEV',status:'completed',
+      conclusion:'success',head_sha:controllerSha}]},
+  };
+  const api=async path=>{assert.ok(methods[path]);return methods[path];};
+  const logs=async()=> '2026-12-13T15:10:10.000Z ROTEIVA_WEB_CLOUDFLARE_DEV_V1 '+sourceSha+' '+core+' '+version+'\n';
+  const input={api,logs,runId:'31',sourceSha,core,controllerSha};
+  assert.equal(await requireWebDevWorker(input),version);
+  await assert.rejects(requireWebDevWorker({...input,controllerSha:'e'.repeat(40)}),/Invalid or stale/);
+  await assert.rejects(requireWebDevWorker({...input,sourceSha:'d'.repeat(40)}),/exact Firebase candidate/);
+  await assert.rejects(requireWebDevWorker({...input,logs:async()=> (await logs())+(await logs())}),/one trusted/);
+  methods['/actions/workflows/12/runs?branch=master&event=workflow_dispatch&per_page=10'].workflow_runs.unshift({...run,id:32});
+  await assert.rejects(requireWebDevWorker(input),/superseded/);
+});
