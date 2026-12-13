@@ -28,6 +28,9 @@ const COMPILE_STAGES=Object.freeze({
   35:'isolated static verification',36:'isolated environment verification',
   37:'isolated release staging before Storybook success',38:'isolated release staging after Storybook success',
   39:'isolated staged dependency comparison',40:'isolated staged Wrangler dry run',
+  41:'isolated pnpm offline tarball',42:'isolated pnpm cached registry metadata',
+  43:'isolated pnpm reviewed lockfile',44:'isolated pnpm package integrity',
+  45:'isolated pnpm dependency build policy',46:'isolated pnpm path permissions',
 });
 export function isolateDiagnostic(status){
   return Object.hasOwn(COMPILE_STAGES,status)?COMPILE_STAGES[status]:'isolated offline compile';
@@ -38,7 +41,7 @@ const blob = data => createHash('sha1').update('blob '+data.length+'\0').update(
 export function publicBuildEnv(config) {
   const key=config.DEV_FIREBASE_KEY;
   assert.match(key??'',/^AIza[A-Za-z0-9_-]{30,}$/,'Expected approved public Firebase web key');
-  const result={ CI:'true', HOME:'/tmp', GITHUB_REPOSITORY:SOURCE, GITHUB_REPOSITORY_ID:SOURCE_ID,
+  const result={ CI:'true', HOME:'/tmp', XDG_CACHE_HOME:'/cache/xdg-cache', XDG_DATA_HOME:'/cache/xdg-data', GITHUB_REPOSITORY:SOURCE, GITHUB_REPOSITORY_ID:SOURCE_ID,
     GITHUB_SHA:PILOT.sha, SOURCE_SHA:PILOT.sha, VITE_FIREBASE_API_KEY:key,
     WRANGLER_SEND_METRICS:'false', WRANGLER_WRITE_LOGS:'false', PNPM_HOME:'/cache/tooling/node_modules/.bin' };
   for(const name of BILLING) {
@@ -80,17 +83,17 @@ export function dockerArgs({ kind, cache, data, env={}, uid, gid }) {
     '--mount','type=bind,src='+data+',dst=/stage','--workdir','/stage'];
   if(kind==='compile') base.push('--network=none');
   else assert.deepEqual(env,{},'Dependency bootstrap must not receive private source inputs');
-  const values=kind==='compile'?publicBuildEnv(env):{HOME:'/tmp',CI:'true'};
+  const values=kind==='compile'?publicBuildEnv(env):{HOME:'/tmp',CI:'true',XDG_CACHE_HOME:'/cache/xdg-cache',XDG_DATA_HOME:'/cache/xdg-data'};
   for(const [key,val] of Object.entries(values)) base.push('--env',key+'='+val);
   const bootstrap=['set -eu',
     'npm install --prefix /cache/tooling --no-save --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org '+DEP_TOOL_FLAGS+' pnpm@11.25.0',
     'test "$(/cache/tooling/node_modules/.bin/pnpm --version)" = 11.25.0',
-    '/cache/tooling/node_modules/.bin/pnpm fetch --ignore-scripts --store-dir /cache/pnpm --registry=https://registry.npmjs.org',
+    '/cache/tooling/node_modules/.bin/pnpm install --frozen-lockfile --ignore-scripts --store-dir /cache/pnpm --registry=https://registry.npmjs.org',
     'npm ci --prefix api --ignore-scripts --no-audit --no-fund --cache /cache/npm --registry=https://registry.npmjs.org '+DEP_TOOL_FLAGS,
   ].join('; ');
   const compile=['set -eu','export PATH=/cache/tooling/node_modules/.bin:$PATH',
     'phase(){ code="$1"; shift; "$@" || exit "$code"; }',
-    'phase 31 pnpm install --frozen-lockfile --offline --store-dir /cache/pnpm',
+    "if ! pnpm install --frozen-lockfile --offline --store-dir /cache/pnpm >/tmp/roteiva-pnpm.log 2>&1; then if grep -Eq '(ERR_PNPM_NO_OFFLINE_TARBALL|ERR_PNPM_NO_OFFLINE_PACKAGE)' /tmp/roteiva-pnpm.log; then exit 41; elif grep -Eq '(ERR_PNPM_META_FETCH_FAIL|ERR_PNPM_NO_OFFLINE_META|ERR_PNPM_MISSING_OFFLINE_METADATA|ERR_PNPM_OFFLINE_METADATA_NOT_FOUND)' /tmp/roteiva-pnpm.log; then exit 42; elif grep -Eq '(ERR_PNPM_OUTDATED_LOCKFILE|ERR_PNPM_LOCKFILE_CONFIG_MISMATCH|ERR_PNPM_UNEXPECTED_STORE)' /tmp/roteiva-pnpm.log; then exit 43; elif grep -Eq '(ERR_PNPM_TARBALL_INTEGRITY|ERR_PNPM_VERIFY_STORE_INTEGRITY)' /tmp/roteiva-pnpm.log; then exit 44; elif grep -Eq '(ERR_PNPM_IGNORED_BUILDS|ERR_PNPM_UNAPPROVED_BUILD)' /tmp/roteiva-pnpm.log; then exit 45; elif grep -Eq '(ERR_PNPM_EACCES|EACCES|EROFS)' /tmp/roteiva-pnpm.log; then exit 46; else exit 31; fi; fi",
     'phase 32 npm ci --prefix api --ignore-scripts --offline --no-audit --no-fund --cache /cache/npm '+DEP_TOOL_FLAGS,
     'phase 33 pnpm build','phase 34 npm run build --prefix api',
     'phase 35 node scripts/verify-static-build.mjs dist /',
