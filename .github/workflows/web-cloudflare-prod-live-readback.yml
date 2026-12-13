@@ -8,7 +8,7 @@ on:
         required: true
       phase:
         type: choice
-        options: [baseline, post-publish]
+        options: [baseline, post-publish, recover-exact-f270586b]
         required: true
       worker_run_id:
         type: string
@@ -34,7 +34,8 @@ jobs:
       inputs.sha == 'f4d1ba0882de987ff38a9bd79253f34e54638c5b' &&
       inputs.confirmation == 'VERIFICAR CLOUDFLARE PROD SEM PUBLICAR' &&
       ((inputs.phase == 'baseline' && inputs.worker_run_id == '') ||
-       (inputs.phase == 'post-publish' && inputs.worker_run_id != ''))
+       (inputs.phase == 'post-publish' && inputs.worker_run_id != '') ||
+       (inputs.phase == 'recover-exact-f270586b' && inputs.worker_run_id == '49140069421'))
     runs-on: ubuntu-latest
     environment: cloudflare-production
     timeout-minutes: 5
