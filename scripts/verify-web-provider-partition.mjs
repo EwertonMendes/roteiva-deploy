@@ -128,6 +128,17 @@ export function releasePartitionFromFullStage(directory,{target,profile,sourceSh
 }
 // Scope-built bytes and canonical small metadata are supplied by the sealed provider build,
 // not read from the logged proof. Full owner/attempt/commit verification occurs before calling.
+export function sealFirebaseDevStorybook(directory){
+  const sets=splitRows(inventory(directory),'dev');
+  assert.equal(sets.cloudflare.length,0,'Only Firebase-owned stage may seal DEV Storybook');
+  assert.ok(sets.firebase.length>0&&sets['firebase-storybook'].length>0,'Missing Firebase-owned DEV Storybook');
+  const markerPath='dist/storybook/roteiva-storybook.json';
+  assert.ok(sets['firebase-storybook'].some(file=>file.path===markerPath),'Missing DEV Storybook release marker');
+  return summarize(sets['firebase-storybook']);
+}
+
+
+
 export function assertScopedStage(directory,{provider,receipt,meta,expectedScope,pinnedStorybook}){
   assert.ok(['cloudflare','firebase'].includes(provider));assert.equal(provider,expectedScope);
   const trusted=verifyPartitionEnvelope(receipt,receipt);
