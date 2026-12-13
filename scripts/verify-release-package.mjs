@@ -7,7 +7,8 @@ import {verifyPrSource} from './verify-pr-source.mjs';
 // Never accept a controller-supplied workflow revision or a generic artifact name.
 const SOURCE='EwertonMendes/roteiva-web',SOURCE_ID=1422595328,OWNER_ID=33728924;
 const WORKFLOW_ID=428402383,WORKFLOW_PATH='.github/workflows/release-package.yml';
-const DUAL_PACKAGE_BLOBS=new Set(['9d95de351bff2b639f930e3747d8c63cecd577b1','303c729bd04d4477a01d9be9fc4f87d6d1b4c721','261b977d1ae6d46a063e95e3fa63487b5aa1b1db']);
+const MANUAL_ONLY_BLOB='86abd51d484455bcc505b0bea4ed83af4ee326d2';
+const DUAL_PACKAGE_BLOBS=new Set([MANUAL_ONLY_BLOB,'9d95de351bff2b639f930e3747d8c63cecd577b1','303c729bd04d4477a01d9be9fc4f87d6d1b4c721','261b977d1ae6d46a063e95e3fa63487b5aa1b1db']);
 const WORKFLOW_BLOBS=new Set([
  ...DUAL_PACKAGE_BLOBS,
  '248f7a0c870d4551ceedc244b8f50a3bceee13fe',
@@ -42,7 +43,8 @@ export async function verifyRelease({api,requestedSha,packageRunId,target,prNumb
     !(run.event==='workflow_dispatch'||(!prNumber&&(target==='dev'||dual)&&run.event==='workflow_run'))||
     run.conclusion!=='success'||run.status!=='completed'||
     run.repository?.id!==SOURCE_ID||run.head_repository?.id!==SOURCE_ID||
-    run.actor?.id!==OWNER_ID)
+    run.actor?.id!==OWNER_ID||
+    (revision.sha===MANUAL_ONLY_BLOB&&(run.event!=='workflow_dispatch'||run.triggering_actor?.id!==OWNER_ID)))
   throw Error('Package execution lacks immutable owner/source/target provenance');
  const jobs=await api('/actions/runs/'+packageRunId+'/jobs?filter=latest&per_page=100');
  const expectedNames=dual&&!prNumber&&run.event==='workflow_run' ? ['Source-only release package (both)'] :

@@ -28,7 +28,7 @@ function fixture(options={}){
    ]).map(name=>({name,status:'completed',conclusion:'success'}))};
   if(path==='/actions/runs/'+runId)return {id:runId,workflow_id:id,head_sha:sha,head_branch:'master',
    status:'completed',conclusion:'success',event:options.runEvent||'workflow_dispatch',repository:source,
-   head_repository:source,actor:options.actor||owner,
+   head_repository:source,actor:options.actor||owner,triggering_actor:options.triggeringActor||owner,
    };
   if(path.includes('/actions/runs/'+runId+'/jobs'))return {jobs:[{
    name:'Source-only release package ('+(options.packageTarget||'dev')+')',status:'completed',conclusion:'success'
@@ -96,4 +96,16 @@ test('accepts the renamed reviewed workflows without changing the five-gate or d
  const prod=await verifyRelease({api:fixture({...options,artifactTarget:'prod'}),requestedSha:sha,packageRunId:runId,target:'prod'});
  assert.equal(dev.packageRunId,prod.packageRunId);
  await assert.rejects(verifyRelease({api:fixture({...options,names:options.names.slice(0,-1),artifactTarget:'prod'}),requestedSha:sha,packageRunId:runId,target:'prod'}));
+});
+
+test('separate manual legacy fallback works for checks-only CI, never on auto or unauthorized retry',async()=>{
+ const options={gateBlob:'3dde4361db436f9ed25ff785deb6cb1ad7fd328d',
+  blob:'86abd51d484455bcc505b0bea4ed83af4ee326d2',
+  names:['Release | essential checks and immutable package']};
+ const args={requestedSha:sha,packageRunId:runId,target:'dev'};
+ const valid=await verifyRelease({...args,api:fixture(options)});
+ assert.equal(valid.gateRun,45278221929);
+ assert.notEqual(valid.gateRun,valid.packageRunId);
+ for(const bad of [{runEvent:'workflow_run'},{triggeringActor:{id:1}}])
+  await assert.rejects(verifyRelease({...args,api:fixture({...options,...bad})}),/provenance/);
 });

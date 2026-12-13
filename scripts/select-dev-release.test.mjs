@@ -82,3 +82,10 @@ test('unreviewed source quality workflow is never selected for automatic deploym
  await assert.rejects(selectDevRelease(f),/controller review/);
  assert.ok(!f.calls.some(p=>p.startsWith('/actions/')));
 });
+
+test('reviewed checks-only SHA never enters scheduled legacy package lookup',async()=>{
+ const f=fixture({gateBlob:'3dde4361db436f9ed25ff785deb6cb1ad7fd328d',event:'workflow_dispatch'});
+ assert.equal(await selectDevRelease(f),null);
+ assert.ok(!f.calls.some(path=>path.includes('/actions/workflows/')));
+ assert.deepEqual(await selectDevRelease({...f,manual:true}),{sha,packageRunId:100001});
+});

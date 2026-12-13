@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {isIntegratedGateWorkflow,isReviewedGateWorkflow,requiredGateJobs} from './verify-source.mjs';
+import {isIntegratedGateWorkflow,isChecksOnlyGateWorkflow,isReviewedGateWorkflow,requiredGateJobs} from './verify-source.mjs';
 const SOURCE='EwertonMendes/roteiva-web',ID=1422595328,OWNER=33728924,GATE=428216408;
 export async function verifyPrSource({api,requestedSha,prNumber,integratedRunId}){
  assert.match(requestedSha||'',/^[a-f0-9]{40}$/);
@@ -18,12 +18,13 @@ export async function verifyPrSource({api,requestedSha,prNumber,integratedRunId}
  const revision=await api('/contents/.github/workflows/qa-production-gates.yml?ref='+requestedSha);
  assert.ok(isReviewedGateWorkflow(revision.sha),'PR quality workflow needs controller review');
  const integrated=isIntegratedGateWorkflow(revision.sha);
- assert.ok(!integrated||repo.private===true,'Integrated packages require a private source');
+ const checksOnly=isChecksOnlyGateWorkflow(revision.sha);
+ assert.ok(!(integrated||checksOnly)||repo.private===true,'Integrated packages require a private source');
  const params=new URLSearchParams({branch:pr.head.ref,head_sha:requestedSha,per_page:'30'});
  const list=await api('/actions/workflows/'+GATE+'/runs?'+params);
  const run=list.workflow_runs?.find(r=>(!integrated||String(r.id)===String(integratedRunId))&&r.workflow_id===GATE&&r.head_sha===requestedSha&&r.head_branch===pr.head.ref&&
   r.head_repository?.id===ID&&r.repository?.id===ID&&
-  (r.event==='pull_request'||(r.event==='workflow_dispatch'&&r.actor?.id===OWNER)));
+  (r.event==='pull_request'||(r.event==='workflow_dispatch'&&r.actor?.id===OWNER&&(!checksOnly||r.triggering_actor?.id===OWNER))));
  assert.ok(Number.isSafeInteger(run?.id)&&run.status==='completed'&&run.conclusion==='success','PR quality checks are not green');
  const result=await api('/actions/runs/'+run.id+'/jobs?filter=latest&per_page=100');
  assert.ok(requiredGateJobs(revision.sha).every(name=>{

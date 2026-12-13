@@ -114,3 +114,18 @@ test('rejects an unrecognized target before reading any repository or log', asyn
   await assert.rejects(() => verifyNoUploadDryReceipt({target:'production'}), /Invalid rehearsal target/);
   assert.throws(() => readDigest('', sha, 'preview'), /Invalid rehearsal target/);
 });
+
+test('reusable checks-only rehearsal requires cleanup and forbids even skipped legacy uploads',async()=>{
+ const f=fixture();
+ f.cases['/contents/.github/workflows/qa-production-gates.yml?ref='+sha].sha='3dde4361db436f9ed25ff785deb6cb1ad7fd328d';
+ const old=f.baseline.steps.splice(4);
+ f.baseline.steps[0].name='Verify source and select scoped local build checks';
+ f.baseline.steps.push({name:'Compile and check provider configuration locally (no archive or upload)',status:'completed',conclusion:'skipped'},
+  {name:'Remove validation-only staging after checks',status:'completed',conclusion:'success'});
+ assert.equal((await verifyNoUploadDryReceipt(f.options)).coreSha256,core);
+ f.baseline.steps.push(old[1]);
+ await assert.rejects(verifyNoUploadDryReceipt(f.options),/legacy packaging step/);
+ f.baseline.steps.pop();
+ f.baseline.steps.at(-1).conclusion='skipped';
+ await assert.rejects(verifyNoUploadDryReceipt(f.options),/Remove validation-only staging/);
+});
