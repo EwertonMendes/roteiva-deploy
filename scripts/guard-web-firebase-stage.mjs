@@ -135,6 +135,7 @@ async function main(){
   if(mode==='seal') return writeFileSync(receiptFile,JSON.stringify(actual),{flag:'wx',mode:0o600});
   const expected = JSON.parse(readFileSync(receiptFile,'utf8'));
   assert.deepEqual(actual,expected,'Firebase-stage bytes changed after verification');
+  if(mode==='recheck') return;
   if(mode==='smoke') return verifyFirebaseHosting(expected);
   assert.ok(['rules','hosting'].includes(mode));
   assert.ok(configFile && resolve(configFile) === join(stage,'firebase.controller.json'));
