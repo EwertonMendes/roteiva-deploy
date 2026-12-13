@@ -1,0 +1,59 @@
+name: Verify disposable Cloudflare DEV triggers remotely
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cloudflare-dev-disposable-trigger-qa.yml'
+      - 'scripts/*remote-dev-trigger-qa*'
+  workflow_dispatch:
+    inputs:
+      controller_sha:
+        type: string
+        required: true
+      confirmation:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - run: node --test scripts/run-remote-dev-trigger-qa.test.mjs
+  fixture:
+    if: >-
+      vars.ROTEIVA_REMOTE_DEV_TRIGGER_QA_ENABLED == 'true' &&
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      github.repository_id == '1469367994' && github.ref == 'refs/heads/master' &&
+      github.actor_id == '33728924' && github.triggering_actor == 'EwertonMendes' &&
+      github.sha == inputs.controller_sha &&
+      inputs.confirmation == 'RUN DISPOSABLE DEV CRON AND QUEUE QA'
+    environment: cloudflare-development
+    concurrency:
+      group: remote-dev-disposable-trigger-qa
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.5'
+      - run: node --test scripts/run-remote-dev-trigger-qa.test.mjs
+      - name: Verify only disposable Cron and Queue resources in DEV
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: node scripts/run-remote-dev-trigger-qa.mjs
