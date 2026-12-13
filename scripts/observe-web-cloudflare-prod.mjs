@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { gitRead, exactMasterRef, safeObservationError } from './observation-git-read.mjs';
+let phase='expected dispatch scope';
 import { ACCOUNT, APP, MCP, ISSUER, PREVIOUS, PROD_SHA, PROD_CORE, UUID, productionTag } from './verify-web-prod-preservation.mjs';
 import { verifiedProdWorker } from './verify-web-firebase-prod-transition.mjs';
 
@@ -145,17 +147,14 @@ async function main(){
   assert.equal(e.CONFIRMATION,'VERIFICAR CLOUDFLARE PROD SEM PUBLICAR');
   assert.equal(e.RELEASE_SHA,PROD_SHA);assert.equal(e.CLOUDFLARE_ACCOUNT_ID,ACCOUNT);assert.equal(e.CLOUDFLARE_D1_DATABASE_ID,DB);
   assert.ok(e.GH_TOKEN&&e.SOURCE_READ_TOKEN&&/^[a-f0-9]{40}$/.test(e.GITHUB_SHA??''));
-  const github=(repo,token)=>async suffix=>{
-    const r=await fetch('https://api.github.com/repos/'+repo+suffix,{redirect:'error',signal:AbortSignal.timeout(20000),
-      headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','Cache-Control':'no-cache'}});
-    assert.ok(r.ok,'Trusted read metadata unavailable');return r.json();
-  };
-  const api=github(REPO,e.GH_TOKEN), src=github(SOURCE,e.SOURCE_READ_TOKEN);
+  const api=gitRead('controller',e.GH_TOKEN),src=gitRead('source',e.SOURCE_READ_TOKEN);
+  phase='immutable private migration inventory';
   const source=(await src('/contents/api/migrations?ref='+PROD_SHA)).filter(x=>MIGRATION.test(x.name));
   const head=async()=>{
-    assert.equal((await api('/branches/master')).commit?.sha,e.GITHUB_SHA);
-    assert.equal((await src('/branches/master')).commit?.sha,PROD_SHA);
+    await exactMasterRef(api,e.GITHUB_SHA,'controller');
+    await exactMasterRef(src,PROD_SHA,'source');
   };
+  phase='exact current GitHub head';
   await head();
   const logs=id=>{
     const result=spawnSync('gh',['api','--allow-escape-sequences','/repos/'+REPO+'/actions/jobs/'+id+'/logs'],{
@@ -166,19 +165,22 @@ async function main(){
   const receipt=async()=>recovery?recoverExactPromotion({api,logs,runId:e.WORKER_PROD_RUN}):candidate?verifiedProdWorker({api,logs,workerRunId:e.WORKER_PROD_RUN,sourceSha:PROD_SHA,
     prodCore:PROD_CORE,controllerSha:e.GITHUB_SHA}):{version:PREVIOUS.app};
   if(!candidate)assert.equal(e.WORKER_PROD_RUN,'');
+  phase='immutable historical promotion proof';
   const prior=await receipt();
   const publicGet=async url=>{
     const r=await fetch(url+'?release-observation='+Date.now(),{headers:{'Cache-Control':'no-cache'},
       redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
     assert.equal(r.status,200);return r.json();
   };
+  phase='active Cloudflare, approved D1 and public health';
   const digest=await inspectProdRuntime({read:prodObserveClient(e.CLOUDFLARE_API_TOKEN,prior.version),version:prior.version,candidate,source,publicGet,recovery});
+  phase='final historical promotion and GitHub head';
   assert.deepEqual(await receipt(),prior);await head();
   if(recovery)console.log('ROTEIVA_WEB_CLOUDFLARE_PROD_RECOVERED_V1',PROD_SHA,PROD_CORE,e.WORKER_PROD_RUN,prior.version,digest);
   else if(candidate)console.log('ROTEIVA_WEB_CLOUDFLARE_PROD_OBSERVED_V1',PROD_SHA,PROD_CORE,e.WORKER_PROD_RUN,prior.version,digest);
   else console.log('ROTEIVA_WEB_CLOUDFLARE_PROD_BASELINE_V1',PROD_SHA,PROD_CORE,prior.version,digest);
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{
-  console.error('Cloudflare PROD observation did not verify exact active Workers and the D1 ledger. No write authority was used.');
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(error=>{
+  console.error('Cloudflare PROD observation failed: '+safeObservationError(error,phase)+'. No write was attempted.');
   process.exitCode=1;
 });

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { gitRead, exactMasterRef, safeObservationError } from './observation-git-read.mjs';
+let phase='expected dispatch scope';
 
 const REPO='EwertonMendes/roteiva-deploy', SOURCE='EwertonMendes/roteiva-web', OWNER=33728924, REPO_ID=1469367994;
 const SRC='f4d1ba0882de987ff38a9bd79253f34e54638c5b', CORE='cc01fe6434aabb643f9c1f5bb0210070d81f972a548c6d42a7a0a48005d97cab';
@@ -100,16 +102,12 @@ async function main(){
   assert.equal(e.WORKER_RUN,RUN);assert.equal(e.RELEASE_SHA,SRC);assert.equal(e.CONFIRMATION,'VERIFICAR WORKER DEV SEM PUBLICAR');
   assert.ok(e.GH_TOKEN&&e.SOURCE_READ_TOKEN&&e.CLOUDFLARE_API_TOKEN&&/^[a-f0-9]{40}$/.test(e.GITHUB_SHA??''));
   assert.equal(e.CLOUDFLARE_ACCOUNT_ID,ACCOUNT); assert.equal(e.CLOUDFLARE_D1_DATABASE_ID,DB);
-  const git=(repo,token)=>async path=>{
-    const r=await fetch('https://api.github.com/repos/'+repo+path,{redirect:'error',signal:AbortSignal.timeout(20000),
-      headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json'}});
-    assert.ok(r.ok,'Trusted GitHub metadata unavailable');return r.json();
-  };
-  const api=git(REPO,e.GH_TOKEN),src=git(SOURCE,e.SOURCE_READ_TOKEN);
+  const api=gitRead('controller',e.GH_TOKEN),src=gitRead('source',e.SOURCE_READ_TOKEN);
   const current=async()=>{
-    assert.equal((await api('/branches/master')).commit?.sha,e.GITHUB_SHA);
-    assert.equal((await src('/branches/master')).commit?.sha,SRC);
+    await exactMasterRef(api,e.GITHUB_SHA,'controller');
+    await exactMasterRef(src,SRC,'source');
   };
+  phase='exact current GitHub head';
   await current();
   const logs=id=>{
     const r=spawnSync('gh',['api','--allow-escape-sequences','/repos/'+REPO+'/actions/jobs/'+id+'/logs'],{
@@ -118,6 +116,7 @@ async function main(){
     });
     assert.equal(r.status,0,'Trusted publication logs unavailable');return r.stdout;
   };
+  phase='immutable prior successful publication';
   const published=await verifyKnownDevPublish({api,logs,runId:e.WORKER_RUN});
   const read=devReadClient(e.CLOUDFLARE_API_TOKEN);
   const health=async()=>{
@@ -126,11 +125,13 @@ async function main(){
     assert.equal(r.status,200,'Public runtime check failed');
     return r.json();
   };
+  phase='active Cloudflare and public health';
   const observed=await observeExactDevWorker({read,published,health});
+  phase='final current GitHub head';
   await current();
   console.log('ROTEIVA_WEB_CLOUDFLARE_DEV_OBSERVED_V1',observed.sourceSha,observed.coreSha256,observed.version);
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{
-  console.error('Cloudflare DEV observation failed. No acceptance evidence emitted; no write was attempted.');
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(error=>{
+  console.error('Cloudflare DEV observation failed: '+safeObservationError(error,phase)+'. No write was attempted.');
   process.exitCode=1;
 });
