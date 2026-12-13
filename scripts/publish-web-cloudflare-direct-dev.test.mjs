@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dockerArgs, IMAGE, isolateDiagnostic, PILOT, publicBuildEnv, readPublicBuildConfig, verifyPilotStage } from './prepare-web-dev-direct.mjs';
-import { readCloudflareEnvironment, verifyCloudflareDevConfig, verifyCloudflareVersion, verifyPrivilegedTools } from './publish-web-cloudflare-direct-dev.mjs';
+import { readCloudflareEnvironment, verifyCloudflareDevConfig, verifyCloudflareVersion, verifyPrivilegedTools, verifyQueueConsumerWorker } from './publish-web-cloudflare-direct-dev.mjs';
 
 const id='12345678-1111-2222-3333-123456789abc';
 const previous='12345678-1111-2222-3333-123456789aaa';
@@ -91,7 +91,7 @@ test('checks active single Worker, DEV settings, existing queue and cron readbac
     if(path.endsWith('/workers/domains?service=roteiva-api-dev'))return [];
     if(path.endsWith('/queues?name=queue-dev'))return [{queue_name:'queue-dev',queue_id:queueId}];
     if(path.endsWith('/queues?name=queue-dlq-dev'))return [{queue_name:'queue-dlq-dev',queue_id:'b'.repeat(32)}];
-    if(path.endsWith('/queues/'+queueId+'/consumers'))return [{script_name:'roteiva-api-dev',dead_letter_queue:'queue-dlq-dev',
+    if(path.endsWith('/queues/'+queueId+'/consumers'))return [{script:'roteiva-api-dev',dead_letter_queue:'queue-dlq-dev',
       settings:{batch_size:1,max_wait_time_ms:1000,max_concurrency:1,max_retries:4}}];
     assert.fail('Unexpected API read');
   };
@@ -186,4 +186,13 @@ test('Wrangler dry-run checks identical payload bytes in disposable scratch, nev
   assert.match(command,/cp -a release-output\/package\/api "\$dry"/);
   assert.match(command,/\/stage\/api\/node_modules\/\.bin\/wrangler deploy worker\.js.*--dry-run/);
   assert.doesNotMatch(command,/cd release-output\/package\/api/);
+});
+
+test('live queue response supports script, backward script_name and rejects conflicting identities',()=>{
+  for (const worker of [{script:'roteiva-api-dev'},{script_name:'roteiva-api-dev'},
+    {script:'roteiva-api-dev',script_name:'roteiva-api-dev'}])
+    assert.equal(verifyQueueConsumerWorker([worker]),worker);
+  for(const input of [[],[{},{}],[{}],[{script:null}],[{script:'roteiva-api-prod'}],
+    [{script:'roteiva-api-dev',script_name:'roteiva-api-prod'}],[{script:'other',script_name:'roteiva-api-dev'}]])
+    assert.throws(()=>verifyQueueConsumerWorker(input),/existing queue consumer|approved existing DEV target/);
 });
