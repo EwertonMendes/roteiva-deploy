@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { promoteRecurringProdVersion, sequenceRecurringCloudflareProd } from './web-cloudflare-recurring-prod.mjs';
+import { checkRecurringWriterContext } from './verify-web-cloudflare-recurring-prod-authority.mjs';
+
+const source='b99eb31fd1a74aa649dfe5d4586422cd7a2ea58d', master='2'.repeat(40);
+const before='aaaaaaaa-1111-4aaa-aaaa-aaaaaaaaaaaa', next='bbbbbbbb-2222-4bbb-bbbb-bbbbbbbbbbbb';
+const first='cccccccc-3333-4ccc-cccc-cccccccccccc', last='dddddddd-4444-4ddd-dddd-dddddddddddd';
+const core='a'.repeat(64), partition='b'.repeat(64);
+const run='49148743738', repro='49161423445', at=1797195600000;
+const active=(id,v,weight=100)=>({id,strategy:'percentage',versions:[{version_id:v,percentage:weight}]});
+function provider({beforeWeight=100,noPrior=false,post=201,wrongAfter=false}={}){
+ let gets=0;const calls=[];
+ const request=async (url,req)=>{
+  calls.push(req.method);
+  assert.match(url,/\/accounts\/836f81609b80e6b75be8e33d80c59dd5\/workers\/scripts\/roteiva-api-prod\/deployments$/);
+  if(req.method==='POST'){
+   assert.deepEqual(JSON.parse(req.body),{strategy:'percentage',versions:[{version_id:next,percentage:100}]});
+   return new Response(null,{status:post});
+  }
+  return Response.json({success:true,result:{deployments:++gets===1?[active(first,before,beforeWeight)]:[
+   active(last,wrongAfter?before:next),...(!noPrior?[active(first,before)]:[])]}});
+ };return {request,calls};
+}
+test('one exact app-only percentage update and canonical GET previous rollback, independent of POST body',async()=>{
+ const x=provider();
+ const out=await promoteRecurringProdVersion({token:'fixture',version:next,previous:before,request:x.request});
+ assert.deepEqual(out,{published:last,prior:first});
+ assert.deepEqual(x.calls,['GET','POST','GET']);
+});
+test('mismatched baseline stops before writes; ambiguous acknowledgement or readback never retries',async()=>{
+ for(const p of [{beforeWeight:99},{noPrior:true},{post:503},{wrongAfter:true}]){
+  const x=provider(p);
+  await assert.rejects(promoteRecurringProdVersion({token:'fixture',version:next,previous:before,request:x.request}));
+  assert.equal(x.calls.filter(y=>y==='POST').length,p.beforeWeight===99?0:1);
+ }
+});
+const r={controllerSha:master,sourceSha:source,sourceCiRunId:run,reproRunId:repro,previous:before};
+const proof={dev:{controllerSha:master,sourceSha:source,sourceCiRunId:run,target:'dev',devPartitionRoot:'c'.repeat(64)},
+ prod:{controllerSha:master,sourceSha:source,sourceCiRunId:run,reproRunId:repro,target:'prod',partitionRoot:partition,aggregateCore:core},
+ devCompleted:at-60000,reproCompleted:at-1000};
+function stage({unsafe={},ledgerDrift=false,staleAfterUpload=false,unhealthy=false}={}){
+ const calls=[];let uploads=0,ledgerReads=0;
+ const input={requestIntent:r,now:()=>at,reauthorize:async()=>({...proof,...unsafe,
+   ...(staleAfterUpload&&uploads?{devCompleted:at-46*60_000}:{})}),
+  readBaseline:async version=>({appVersion:version,secrets:['MASKED_BINDING_NAME']}),
+  verifySealedStage:async()=>({partitionRoot:partition,aggregateCore:core}),
+  upload:async message=>{calls.push('upload');uploads++;assert.equal(message,'roteiva-web-prod '+source+' '+core);return next;},
+  inspectUploaded:async()=>{}, readLedger:async()=>ledgerDrift&&++ledgerReads>=2?'e'.repeat(64):'d'.repeat(64),
+  promote:async options=>{assert.deepEqual(options,{version:next,previous:before});calls.push('promote');return {published:last,prior:first};},
+  smoke:async()=>{calls.push('smoke');if(unhealthy)throw Error('synthetic unhealthy worker');},checkRollback:async()=>calls.push('rollback-proof')};
+ return {calls,input};
+}
+test('requires exact accepted dev + prod scoped proof, preserves D1 and checks live health and rollback before receipt',async()=>{
+ const x=stage();
+ const receipt=await sequenceRecurringCloudflareProd(x.input);
+ assert.equal(receipt.workerVersion,next);assert.equal(receipt.aggregateCore,core);assert.equal(receipt.partitionRoot,partition);
+ assert.deepEqual(x.calls,['upload','promote','smoke','rollback-proof']);
+});
+test('foreign scope or stale evidence stop before upload; changed ledger or proof after upload stop before traffic',async()=>{
+ for(const [options,expected] of [[{unsafe:{dev:{...proof.dev,target:'prod'}}},[]],[{unsafe:{prod:{...proof.prod,reproRunId:'999'}}},[]],
+  [{unsafe:{devCompleted:at-46*60_000}},[]],[{ledgerDrift:true},['upload']],[{staleAfterUpload:true},['upload']],
+  [{unhealthy:true},['upload','promote','smoke']]]){
+  const x=stage(options);
+  await assert.rejects(sequenceRecurringCloudflareProd(x.input));
+  assert.deepEqual(x.calls,expected);
+ }
+});
+test('controller must be exact workflow/master/owner first-attempt',()=>{
+ const e={GITHUB_REPOSITORY:'EwertonMendes/roteiva-deploy',GITHUB_REPOSITORY_ID:'1469367994',GITHUB_ACTOR_ID:'33728924',
+   GITHUB_ACTOR:'EwertonMendes',GITHUB_TRIGGERING_ACTOR:'EwertonMendes',GITHUB_REF:'refs/heads/master',
+   GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:master,GITHUB_WORKFLOW_SHA:master,EXPECTED_CONTROLLER_SHA:master,
+   GITHUB_WORKFLOW_REF:'EwertonMendes/roteiva-deploy/.github/workflows/web-cloudflare-current-master-prod.yml@refs/heads/master',
+   RELEASE_TARGET:'prod',CONFIRMATION:'PUBLICAR ROTEIVA WEB PROD PRESERVANDO MCP',SOURCE_SHA:source,PREVIOUS_PROD_WORKER:before,
+   SOURCE_CI_RUN_ID:run,SOURCE_CI_ATTEMPT:'1',ADMISSION_RUN_ID:'49160302794',REPRO_RUN_ID:repro,DEV_ACCEPT_RUN_ID:'49151612516'};
+ checkRecurringWriterContext(e);
+ for(const x of [{GITHUB_REF:'refs/heads/draft'},{EXPECTED_CONTROLLER_SHA:'9'.repeat(40)},{GITHUB_RUN_ATTEMPT:'2'},
+   {GITHUB_ACTOR_ID:'99'},{GITHUB_WORKFLOW_REF:e.GITHUB_WORKFLOW_REF.replace('prod.yml','fake.yml')},{RELEASE_TARGET:'dev'}])
+  assert.throws(()=>checkRecurringWriterContext({...e,...x}));
+});
