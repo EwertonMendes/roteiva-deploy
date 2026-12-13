@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, linkSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { test } from 'node:test';
+import { guardFirebaseStage, getFirebaseLane, safeFirebaseConfig, verifyFirebaseHosting } from './guard-web-firebase-stage.mjs';
+import { createOnlyMissingIndexes, firebaseReadClient, validateIndexCreate } from './prepare-web-firebase-indexes.mjs';
+
+const sourceSha = 'a'.repeat(40);
+const sha = x => createHash('sha256').update(x).digest('hex');
+const markerPaths=['index.html','iframe.html','index.json','roteiva-storybook.json'];
+function fixture(t,target='dev',extra={}) {
+  const stage=mkdtempSync(join(tmpdir(),'firebase-stage-')), files=[];
+  t.after(()=>rmSync(stage,{recursive:true,force:true}));
+  const lane=getFirebaseLane(target);
+  const inputs={
+    'firebase.json': JSON.stringify({hosting:{public:'dist',site:lane.project},firestore:{rules:'firestore.rules',indexes:'firestore.indexes.json'}}),
+    'firestore.rules': 'rules_version = "2";',
+    'firestore.indexes.json': '{"indexes":[],"fieldOverrides":[]}',
+    'dist/roteiva-build.json':JSON.stringify({sha:sourceSha,projectId:lane.project,environment:target,
+      apiOrigin:lane.api,mode:target==='dev'?'firebase':'production'}),
+    'dist/index.html':'app',
+    ...(target==='dev'?Object.fromEntries(markerPaths.map(path=>['dist/storybook/'+path,path==='roteiva-storybook.json'?
+      JSON.stringify({sha:sourceSha,stories:4,environment:'dev'}):'real-'+path])):{}),...extra};
+  for(const [path,value] of Object.entries(inputs)){
+    const abs=join(stage,...path.split('/'));
+    mkdirSync(dirname(abs),{recursive:true});
+    writeFileSync(abs,value);
+    files.push({path,size:Buffer.byteLength(value),sha256:sha(value)});
+  }
+  files.sort((a,b)=>a.path.localeCompare(b.path));
+  const manifest={source:'EwertonMendes/roteiva-web',sourceRepositoryId:1422595328,
+    target,sourceSha,projectId:lane.project,files};
+  writeFileSync(join(stage,'release-manifest.json'),JSON.stringify(manifest));
+  const expectedCore=sha(JSON.stringify({...manifest,files:files.filter(f=>!f.path.startsWith('dist/storybook/'))}));
+  return {stage,target,sourceSha,expectedCore};
+}
+
+test('requires independently confirmed homogeneous bytes; separates rules and Hosting config',t=>{
+  const f=fixture(t);
+  const receipt=guardFirebaseStage(f);
+  assert.equal(receipt.project,'roteiva-web-dev');
+  assert.deepEqual(safeFirebaseConfig(f.stage,'dev','rules'),{firestore:{rules:'firestore.rules'}});
+  assert.deepEqual(safeFirebaseConfig(f.stage,'dev','hosting'),{hosting:{public:'dist',site:'roteiva-web-dev'}});
+  assert.throws(()=>guardFirebaseStage({...f,expectedCore:'b'.repeat(64)}),/rehearsal/);
+  writeFileSync(join(f.stage,'dist','index.html'),'changed');
+  assert.throws(()=>guardFirebaseStage(f),/inventory/);
+});
+
+test('rejects a cross-target destination or hooks even when self-manifest matches',t=>{
+  const f=fixture(t,'prod',{'firebase.json':'{"hosting":{"site":"roteiva-web-dev","public":"dist","predeploy":"no"},"firestore":{"rules":"firestore.rules","indexes":"firestore.indexes.json"}}'});
+  assert.throws(()=>guardFirebaseStage(f),/lifecycle hook/);
+});
+
+test('production never receives a Storybook alias and physical hardlinks are blocked',t=>{
+  const f=fixture(t,'prod',{'dist/StoryBook/index.html':'unexpected'});
+  assert.throws(()=>guardFirebaseStage(f),/Storybook/);
+  const d=fixture(t,'dev');
+  linkSync(join(d.stage,'dist','index.html'),join(d.stage,'dist','extra'));
+  assert.throws(()=>guardFirebaseStage(d),/Non-regular/);
+});
+
+test('Firebase-owned Storybook smoke verifies all four exact deployed assets, no SPA fallback',async t=>{
+  const f=fixture(t);
+  const r=guardFirebaseStage(f);
+  const request=async (url,opts)=>{
+    assert.equal(url.origin,'https://roteiva-web-dev.web.app');
+    assert.equal(opts.redirect,'error');
+    const res=new Response(readFileSync(join(f.stage,'dist',...url.pathname.split('/').slice(1))));
+    Object.defineProperty(res,'url',{value:url.href});
+    return res;
+  };
+  assert.deepEqual(await verifyFirebaseHosting(r,request),['/roteiva-build.json',...markerPaths.map(x=>'/storybook/'+x)]);
+  await assert.rejects(verifyFirebaseHosting(r,async (url,opts)=>{
+    if(url.pathname.endsWith('iframe.html')){
+      const res=new Response('SPA fallback');
+      Object.defineProperty(res,'url',{value:url.href});
+      return res;
+    }
+    return request(url,opts);
+  }),/bytes do not match/);
+});
+
+test('index phase submits only canonical create, never deletes or retries ambiguous provider failures',async ()=>{
+  const index = {collectionGroup:'synthetic',queryScope:'COLLECTION',fields:[
+    {fieldPath:'one',order:'ASCENDING'},{fieldPath:'two',arrayConfig:'CONTAINS'}]};
+  const calls=[];
+  const token='synthetic-credential-only';
+  const request=async (url,opts)=>{calls.push([url.href,opts.method,JSON.parse(opts.body)]);
+    return new Response(null,{status:409});};
+  assert.deepEqual(await createOnlyMissingIndexes({target:'prod',missing:[index],token,request}),{submitted:0,existing:1});
+  assert.equal(calls.length,1);
+  assert.match(calls[0][0],/projects\/roteiva-web-prod\/databases\/\(default\)\/collectionGroups\/synthetic\/indexes$/);
+  assert.equal(calls[0][1],'POST');
+  assert.equal(Object.hasOwn(calls[0][2],'collectionGroup'),false);
+  assert.throws(()=>validateIndexCreate({...index,apiScope:'DATASTORE_MODE_API'}),/Unreviewed/);
+  let invoked=0;
+  await assert.rejects(createOnlyMissingIndexes({target:'dev',missing:[index],token,request:async ()=>{
+    invoked++; return new Response(null,{status:503});
+  }}),/not confirmed/);
+  assert.equal(invoked,1);
+  await assert.rejects(firebaseReadClient('dev',token,()=>assert.fail('cross-target GET sent'))(
+    new URL('https://firebaserules.googleapis.com/v1/projects/roteiva-web-prod/releases/cloud.firestore')),/destination/);
+});
