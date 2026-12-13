@@ -98,3 +98,48 @@ test('only approved SHA arguments are replaced in build; independent receipts ar
  assert.deepEqual(compareRecurringBuilds(receipt,structuredClone(receipt)),receipt);
  assert.throws(()=>compareRecurringBuilds(receipt,{...receipt,partition:{root:'cc'}}));
 });
+
+import {createFreshProdProofReader,ScopedProofReadError} from './web-prod-proof-read.mjs';
+const response=(body,status=200)=>Response.json(body,{status});
+const closed=()=>Object.assign(new TypeError('sensitive fake socket text'),{cause:{code:'UND_ERR_SOCKET'}});
+test('protected final GET retries transient socket and status, always starts fresh no-store connection',async()=>{
+ const attempted=[], delays=[];
+ const read=createFreshProdProofReader({scope:'source',token:'fixture-read',sleep:async t=>delays.push(t),request:async(url,options)=>{
+  attempted.push({url,options});
+  if(attempted.length===1)throw closed();
+  if(attempted.length===2)return response({},502);
+  return response({object:{sha:b99}});
+ }});
+ assert.equal((await read('/git/ref/heads/master')).object.sha,b99);
+ assert.deepEqual(delays,[250,750]);
+ for(const {url,options} of attempted){
+  assert.equal(url,'https://api.github.com/repos/EwertonMendes/roteiva-web/git/ref/heads/master');
+  assert.equal(options.method,'GET');assert.equal(options.redirect,'error');assert.equal(options.cache,'no-store');
+  assert.equal(options.headers.Connection,'close');assert.equal(options.headers['Cache-Control'],'no-cache');
+ }
+});
+test('403, 404, 429, malformed body and generic fetch errors do not retry or leak raw details',async()=>{
+ for(const make of [()=>response({},403),()=>response({},404),()=>response({},429),
+   ()=>new Response('sensitive fake body'),()=>{throw new TypeError('sensitive fake raw');}]){
+  let hits=0;
+  const read=createFreshProdProofReader({scope:'controller',token:'fixture-read',sleep:async()=>assert.fail(),
+   request:async()=>{hits++;return make();}});
+  await assert.rejects(read('/git/ref/heads/master'),err=>err instanceof ScopedProofReadError&&
+   /^Protected GitHub controller master-ref read failed /.test(err.message)&&!err.message.includes('sensitive'));
+  assert.equal(hits,1);
+ }
+});
+test('retry budget is strict, and a stable response that fails provenance is not reinterpreted',async()=>{
+ let hits=0;
+ const read=createFreshProdProofReader({scope:'source',token:'fixture-read',sleep:async()=>{},request:async()=>{hits++;throw closed();}});
+ await assert.rejects(read('/git/ref/heads/master'),/transient transport exhausted/);
+ assert.equal(hits,3);
+ let actualReads=0;
+ const stale=createFreshProdProofReader({scope:'controller',token:'fixture-read',sleep:async()=>assert.fail(),
+  request:async()=>{actualReads++;return response({object:{sha:old}});}});
+ await assert.rejects(verifyProdReproAdmission({...input,...proof(),api:async p=>p==='/git/ref/heads/master'?stale(p):proof().api(p)}),
+  /Controller master changed/);
+ assert.equal(actualReads,1);
+ await assert.rejects(stale('/../../other'));
+ assert.equal(actualReads,1);
+});
