@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "target": "dev",
+  "sourceSha": "b99eb31fd1a74aa649dfe5d4586422cd7a2ea58d",
+  "previousWorker": "b902c8bc-9397-48b8-9e07-f9a3add0a3c1",
+  "configSha256": "0e4c5ee1c44b804a8da195a5e21bd5c4590d06c705f27b5f07d77d7686b63c53",
+  "beforeQueues": {
+    "producers": [
+      {
+        "binding": "PROJECT_DELETION_QUEUE",
+        "queue": "roteiva-project-deletion-dev"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "roteiva-project-deletion-dev",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_concurrency": 1,
+        "max_retries": 4,
+        "dead_letter_queue": "roteiva-project-deletion-dlq-dev",
+        "retry_delay": 1
+      }
+    ]
+  },
+  "beforeCrons": [
+    "* * * * *",
+    "*/15 * * * *",
+    "7 4 1 1 *"
+  ]
+}
