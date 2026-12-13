@@ -23,7 +23,7 @@ const LOCKS=Object.freeze({
 const blob=b=>createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
 const DIAGNOSTIC_STAGES=new Set(['source proof and public build variables','admitted snapshot and reviewed dependency metadata',
   'full source stamp and file parity','full sealed manifest verification','full provider partition inventory','scoped Cloudflare byte parity','scoped Firebase byte parity','Firebase owner Storybook seal',
-  'final source and controller readback']);
+  'final source reread','source identity comparison','final controller ref reread','receipt emission']);
 let activeStage='source proof and public build variables';
 const note=stage=>{
   assert.ok(DIAGNOSTIC_STAGES.has(stage));
@@ -82,15 +82,29 @@ function hidden(command,args,{env,cwd,timeout=360000,maxBuffer=6_000_000,stage})
     throw new Error('DEV benchmark failed at '+point+'. No private command output emitted.');
   }
 }
-function readApi(repo,token){
-  assert.ok(token);
+const RETRYABLE=new Set(['UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT','ECONNRESET','EPIPE','ETIMEDOUT','EAI_AGAIN']);
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+export function readDevBenchmarkApi(repo,token,request=fetch,wait=pause){
+  assert.ok([SOURCE,CONTROLLER].includes(repo)&&token);
   return async path=>{
-    const response=await fetch('https://api.github.com/repos/'+repo+path,{
-      method:'GET',redirect:'error',signal:AbortSignal.timeout(20_000),headers:{Authorization:'Bearer '+token,
-        Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}});
+    let response;
+    for(let attempt=1;attempt<=2;attempt++){
+      try{
+        response=await request('https://api.github.com/repos/'+repo+path,{
+          method:'GET',redirect:'error',signal:AbortSignal.timeout(20_000),
+          headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',
+            Connection:'close'}});
+        break;
+      }catch(error){
+        const transient=RETRYABLE.has(error?.cause?.code)||error?.name==='TimeoutError';
+        if(attempt===2||!transient) throw new Error(transient?'DEV benchmark GitHub read transport unavailable.':
+          'DEV benchmark GitHub read request invalid.');
+        await wait(300);
+      }
+    }
     if(!response.ok&&path.startsWith('/actions/variables/'))
       throw new Error('DEV benchmark public build metadata read denied (HTTP '+response.status+').');
-    assert.ok(response.ok,'Read-only GitHub source lookup failed');
+    assert.ok(response.ok,'DEV benchmark GitHub read denied (HTTP '+response.status+').');
     return response.json();
   };
 }
@@ -105,7 +119,7 @@ export async function runProviderDevRehearsal(expectedMode){
   const master=expectedMode==='reviewed-master-dev';
   const req={mode:e.ADMISSION_MODE,sourceSha:e.SOURCE_SHA,expectedMaster:e.EXPECTED_MASTER,
     runId:e.CHECK_RUN_ID,prNumber:e.NOMINATED_PR||''};
-  const sourceApi=readApi(SOURCE,e.SOURCE_READ_TOKEN), own=readApi(CONTROLLER,e.GH_TOKEN);
+  const sourceApi=readDevBenchmarkApi(SOURCE,e.SOURCE_READ_TOKEN), own=readDevBenchmarkApi(CONTROLLER,e.GH_TOKEN);
   const current=async()=>assert.equal((await own('/git/ref/heads/master')).object?.sha,e.GITHUB_SHA,'Controller changed');
   await current();
   const admit=request=>verifyDevSourceAdmission({sourceApi,...request});
@@ -175,9 +189,13 @@ export async function runProviderDevRehearsal(expectedMode){
     note('scoped Firebase byte parity');
     const fb=build('firebase',full.partition);
     assert.equal(cf.result.root,full.partition.receipt.root);assert.equal(fb.result.root,full.partition.receipt.root);
-    note('final source and controller readback');
-    assert.deepEqual(await admit(req),snapshot.admission);
+    note('final source reread');
+    const lastAdmission=await admit(req);
+    note('source identity comparison');
+    assert.deepEqual(lastAdmission,snapshot.admission);
+    note('final controller ref reread');
     await current();
+    note('receipt emission');
     const product={admission:snapshot.admission,partition:full.partition.receipt,firebaseStorybook:fb.storybook,
       scopeVerified:true,disposition:master?'verification-only-no-provider-write':'non-deployable-open-pr'};
     const times={fullMs:full.ms,cloudflareMs:cf.ms,firebaseMs:fb.ms};
@@ -191,7 +209,7 @@ export async function runProviderDevRehearsal(expectedMode){
 }
 export function reportSafeDevRehearsalFailure(error){
     // Do not print filesystem paths, private compiler logs, or assert payloads.
-    console.error(/^DEV benchmark (?:failed at [a-zA-Z -]+\. No private command output emitted\.|public build metadata read denied \(HTTP \d{3}\)\.)$/.test(error.message)?
+    console.error(/^DEV benchmark (?:failed at [a-zA-Z -]+\. No private command output emitted\.|(?:public build metadata|GitHub) read denied \(HTTP \d{3}\)\.|GitHub read (?:transport unavailable|request invalid)\.)$/.test(error.message)?
       error.message:'DEV benchmark stopped at '+activeStage+' before issuing any receipt; no provider writes.');
     process.exitCode=1;
 }

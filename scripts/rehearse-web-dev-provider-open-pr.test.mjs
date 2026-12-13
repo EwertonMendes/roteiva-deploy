@@ -45,3 +45,22 @@ test('benchmark workflow has no provider environment, stage output, privileged j
   assert.match(text,/source_sha == 'b21d2a40d05f2c63e7c1a607d11856ae3a1c1425'/);
   assert.doesNotMatch(text,/id-token:|deployments:|upload-artifact|cloudflare-(?:development|production)|firebase-(?:development|production)|CLOUDFLARE_API_TOKEN|GOOGLE_APPLICATION_CREDENTIALS|outputs:/);
 });
+
+
+test('read retry is restricted to transient socket transport; never bypass GitHub authorization',async()=>{
+  const {readDevBenchmarkApi}=await import('./rehearse-web-dev-provider-open-pr.mjs');
+  let calls=0;
+  const reader=readDevBenchmarkApi('EwertonMendes/roteiva-web','synthetic',async(url,opts)=>{
+    assert.equal(opts.method,'GET'); assert.equal(opts.headers.Connection,'close');
+    if(++calls===1)throw new TypeError('mock idle socket',{cause:{code:'UND_ERR_SOCKET'}});
+    return {ok:true,json:async()=>({verified:true})};
+  },async()=>{});
+  assert.deepEqual(await reader('/git/ref/heads/master'),{verified:true});
+  assert.equal(calls,2);
+  calls=0;
+  const denied=readDevBenchmarkApi('EwertonMendes/roteiva-web','synthetic',async()=>{
+    calls++;return {ok:false,status:403};
+  },async()=>{});
+  await assert.rejects(denied('/git/ref/heads/master'),/HTTP 403/);
+  assert.equal(calls,1);
+});
