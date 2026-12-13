@@ -3,7 +3,7 @@ import test from 'node:test';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dockerArgs, IMAGE, PILOT, publicBuildEnv, verifyPilotStage } from './prepare-web-dev-direct.mjs';
+import { dockerArgs, IMAGE, PILOT, publicBuildEnv, readPublicBuildConfig, verifyPilotStage } from './prepare-web-dev-direct.mjs';
 import { readCloudflareEnvironment, verifyCloudflareDevConfig, verifyCloudflareVersion, verifyPrivilegedTools } from './publish-web-cloudflare-direct-dev.mjs';
 
 const id='12345678-1111-2222-3333-123456789abc';
@@ -117,4 +117,20 @@ test('allows only the existing core-hashed dist/.nojekyll marker, not other dot 
   assert.equal(verifyPilotStage(root,PILOT.core,()=>receipt),receipt);
   writeFileSync(join(root,'dist','.env'),'UNSAFE');
   assert.throws(()=>verifyPilotStage(root,PILOT.core,()=>receipt),/Unsafe staged path/);
+});
+
+test('reads exactly five public build keys privately and rejects extra masked fields',async()=>{
+  const requests=[];
+  const config=await readPublicBuildConfig(async path=>{
+    requests.push(path);
+    const name=path.split('/').at(-1);
+    return {name,value:name==='FIREBASE_DEV_WEB_API_KEY'?firebase:'false'};
+  });
+  assert.equal(config.DEV_FIREBASE_KEY,firebase);
+  assert.equal(requests.length,5);
+  assert.ok(requests.every(p=>p.startsWith('/actions/variables/')));
+  assert.deepEqual(await readPublicBuildConfig(()=>assert.fail('no API when explicit approved fallback'),
+    JSON.stringify(config)),config);
+  await assert.rejects(()=>readPublicBuildConfig(async()=>({}),JSON.stringify({...config,CLOUDFLARE_API_TOKEN:'x'})),
+    /only the agreed public/);
 });
