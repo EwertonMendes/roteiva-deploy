@@ -218,7 +218,7 @@ async function run(){
       silent('docker',recurringDockerArgs({...identity,kind:'compile',data:source,env:config},sha),{env:dockerEnv},'isolated offline compile');
       const stage=safeStage('output',()=>physical(join(physical(join(source,'release-output')),'package')));
       const verified=inspectRecurringStage(stage,sha);
-      const partition=releasePartitionFromFullStage(stage,{target:'prod',profile,sourceSha:sha,reviewedAggregate:verified.core.sha256});
+      const {receipt:partition}=releasePartitionFromFullStage(stage,{target:'prod',profile,sourceSha:sha,reviewedAggregate:verified.core.sha256});
       const digest={manifestSha256:verified.manifestSha256, files:verified.files, partition};
       rmSync(source,{recursive:true,force:true});rmSync(cache,{recursive:true,force:true});
       return digest;
