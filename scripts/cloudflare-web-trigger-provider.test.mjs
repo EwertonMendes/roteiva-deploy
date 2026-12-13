@@ -8,7 +8,7 @@ const version='12345678-1234-1234-1234-123456789012',zone=hex('a');
 const q={name:'roteiva-check-prod',queueId:hex('1'),consumerId:hex('2'),worker,deadLetter:'roteiva-check-dlq-prod',
  deadLetterId:hex('3'),settings:{batch_size:1,max_wait_time_ms:1000,max_concurrency:1,max_retries:4,retry_delay:0}};
 const route={zone,id:hex('4'),worker,pattern:'qa.roteiva.com/old/*'};
-function fixture({zoneOwner=account,overlap=false,paginate=false,missingWrite=false}={}){
+function fixture({zoneOwner=account,overlap=false,paginate=false,missingWrite=false,queuePages=1}={}){
  const before={worker:version,schedules:['*/15 * * * *','* * * * *'],queues:[q],routes:[route]};
  const input={target,zone,sourceSha:'b'.repeat(40),controllerSha:'c'.repeat(40),before,wanted:structuredClone(before)};
  input.wanted.schedules.push('0 3 * * *');input.wanted.queues[0].settings.max_retries=5;
@@ -33,7 +33,7 @@ function fixture({zoneOwner=account,overlap=false,paginate=false,missingWrite=fa
   let result,result_info;
   if(pathname.endsWith('/deployments'))result={deployments:[{versions:[{version_id:version,percentage:100}]}]};
   else if(pathname.endsWith('/schedules'))result={schedules:s.schedules.map(cron=>({cron}))};
-  else if(pathname.endsWith('/queues')){const isDead=search.includes(q.deadLetter);result=[{queue_name:isDead?q.deadLetter:q.name,queue_id:isDead?q.deadLetterId:q.queueId}];}
+  else if(pathname.endsWith('/queues')){const isDead=search.includes(q.deadLetter);result=[{queue_name:isDead?q.deadLetter:q.name,queue_id:isDead?q.deadLetterId:q.queueId}];result_info={page:1,per_page:100,count:1,total_count:2,total_pages:queuePages};}
   else if(pathname.endsWith('/consumers'))result=[{consumer_id:q.consumerId,type:'worker',script:worker,dead_letter_queue:q.deadLetter,settings:s.queues[0].settings}];
   else if(pathname.endsWith('/zones/'+zone))result={id:zone,account:{id:zoneOwner},name:'roteiva.com',status:'active'};
   else if(pathname.endsWith('/workers/routes')){
@@ -53,7 +53,7 @@ test('provider sends three typed PUT calls to exact configured destinations and 
  assert.deepEqual(f.calls[2][1],{pattern:'qa.roteiva.com/new/*',script:worker});
 });
 test('zone account mismatch or truncated listing refuses every write',async()=>{
- for(const data of [{zoneOwner:hex('0')},{paginate:true}]){
+ for(const data of [{zoneOwner:hex('0')},{paginate:true},{queuePages:2}]){
   const f=fixture(data);await assert.rejects(f.run(),/0 verified/);assert.deepEqual(f.calls,[]);
  }
 });
