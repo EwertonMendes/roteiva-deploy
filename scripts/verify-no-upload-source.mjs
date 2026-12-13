@@ -104,6 +104,19 @@ export async function verifyNoUploadDryReceipt({ api, jobLogs, requestedSha, reh
     sourceQualityJob: baseline.id, rehearsalRun: run.id, rehearsalAttempt: attempt };
 }
 
+export function capturePrivateComparisonLog({ id, token, capture = spawnSync }) {
+  assert.ok(Number.isSafeInteger(id) && id > 0, 'Invalid comparison job ID');
+  // GitHub runner logs can contain ANSI sequences. Permit capture in a bounded pipe only.
+  // Neither stdout nor stderr is sent to the terminal; readDigest accepts only the exact envelope.
+  const response = capture('gh', ['api', '--allow-escape-sequences',
+    '/repos/' + SOURCE + '/actions/jobs/' + id + '/logs'], {
+    env: { PATH: process.env.PATH, GH_TOKEN: token, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' },
+    encoding: 'utf8', timeout: 25_000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  assert.equal(response.status, 0, 'Could not read private source comparison log');
+  return response.stdout;
+}
+
 async function run() {
   const token = process.env.SOURCE_READ_TOKEN;
   assert.ok(token, 'SOURCE_READ_TOKEN is missing from the protected environment');
@@ -117,15 +130,7 @@ async function run() {
     assert.ok(response.ok, 'GitHub source verification failed (HTTP ' + response.status + ')');
     return response.json();
   };
-  const jobLogs = id => {
-    // Do not print private logs or stderr. gh handles GitHub's short-lived log redirect.
-    const response = spawnSync('gh', ['api', repoPath + '/actions/jobs/' + id + '/logs'], {
-      env: { PATH: process.env.PATH, GH_TOKEN: token, GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' },
-      encoding: 'utf8', timeout: 25_000, maxBuffer: 16 * 1024 * 1024,
-    });
-    assert.equal(response.status, 0, 'Could not read private source comparison log');
-    return response.stdout;
-  };
+  const jobLogs = id => capturePrivateComparisonLog({ id, token });
   const result = await verifyNoUploadDryReceipt({ api, jobLogs, requestedSha: process.env.RELEASE_SHA,
     rehearsalRunId: process.env.REHEARSAL_RUN_ID });
   console.log(JSON.stringify(result));
