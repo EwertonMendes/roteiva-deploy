@@ -12,7 +12,7 @@ export function recurringProdMessage(sourceSha,aggregateCore){
 }
 export function exactSingleVersion(deployment,version){
  assert.match(deployment?.id??'',UUID);
- assert.deepEqual(deployment.versions,[{version_id:version,percentage:100}],'Expected exact sole production Worker version');
+ assert.deepEqual(deployment.versions?.map(row=>({version_id:row.version_id,percentage:row.percentage})),[{version_id:version,percentage:100}],'Expected exact sole production Worker version');
  return deployment.id;
 }
 
