@@ -47,6 +47,13 @@ async function checked({api,logs,runId,head,contract,blob,jobId}){
  return {payload:matches[0].slice(prefix.length),completed};
 }
 
+export function parseScopedFirebaseWriterMarker(payload,{sourceSha,partitionRoot}){
+ const [source,root,hostingDigest,releaseId,versionId,previousRelease,previousVersion,...rest]=payload.split(' ');
+ assert.ok(rest.length===0&&source===sourceSha&&root===partitionRoot&&hash.test(hostingDigest)&&hostingReleaseId.test(releaseId)&&
+  hostingReleaseId.test(previousRelease)&&version.test(versionId)&&version.test(previousVersion)&&releaseId!==previousRelease&&versionId!==previousVersion);
+ return {source,root,hostingDigest,releaseId,versionId,previousRelease,previousVersion};
+}
+
 export async function verifiedScopedFirebaseDevWriter({api,logs,controllerSha,sourceSha,ciRunId,firebaseRun,cf}){
  const archived=firebaseRun===historical.runId;
  if(archived){
@@ -55,9 +62,7 @@ export async function verifiedScopedFirebaseDevWriter({api,logs,controllerSha,so
  }
  const base=await checked({api,logs,runId:firebaseRun,head:archived?historical.head:controllerSha,contract:writer,
   blob:archived?historical.blob:undefined,jobId:archived?historical.job:undefined});
- const [source,root,hostingDigest,releaseId,versionId,previousRelease,previousVersion,...rest]=base.payload.split(' ');
- assert.ok(rest.length===0&&source===sourceSha&&root===cf.partitionRoot&&hash.test(hostingDigest)&&hostingReleaseId.test(releaseId)&&
-  hostingReleaseId.test(previousRelease)&&version.test(versionId)&&version.test(previousVersion)&&releaseId!==previousRelease&&versionId!==previousVersion);
+ const {source,root,hostingDigest,releaseId,versionId,previousRelease,previousVersion}=parseScopedFirebaseWriterMarker(base.payload,{sourceSha,partitionRoot:cf.partitionRoot});
  if(archived)assert.deepEqual([hostingDigest,releaseId,versionId,previousRelease,previousVersion],historical.fields);
  return {source,root,core:cf.aggregateCore,runId:firebaseRun,hostingDigest,releaseId,versionId,completed:base.completed};
 }

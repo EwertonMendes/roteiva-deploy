@@ -41,3 +41,10 @@ test('timeout only gets one bounded retry',async()=>{
  assert.equal(calls,2);
 });
 
+import {parseScopedFirebaseWriterMarker} from './verify-web-dev-scoped-acceptance.mjs';
+test('the actual scoped Firebase proof has a 16-digit release and previous release',()=>{
+ const values=[sourceSha,partitionRoot,hostingDigest,'1797189281146000','8f9403847e7587a2','1797181246736000','c15eeaf96f406e7c'];
+ const input={sourceSha,partitionRoot};
+ assert.equal(parseScopedFirebaseWriterMarker(values.join(' '),input).releaseId,values[3]);
+ assert.throws(()=>parseScopedFirebaseWriterMarker(values.map((v,i)=>i===3?'49151612516':v).join(' '),input));
+});
