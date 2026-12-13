@@ -155,15 +155,17 @@ function controllerJobLog(id,token){
 let phase='initial-context';
 const mark=step=>{phase=step;console.log('WEB_CURRENT_PROD_REPRO_PHASE '+step);};
 
-async function run(){
+export async function runIsolatedProdRepro({builds=2,mode="rehearsal",inspect,emit=true}={}){
   const env=process.env;
   checkDevControllerContext(env);
   assert.equal(env.GITHUB_ACTOR,'EwertonMendes');
   assert.equal(env.GITHUB_RUN_ATTEMPT,'1');
-  assert.equal(env.GITHUB_WORKFLOW_REF,CONTROLLER+'/.github/workflows/web-prod-current-master-repro.yml@refs/heads/master');
+  assert.ok(mode==='rehearsal'||mode==='firebase-readiness');
+  assert.equal(builds,mode==='rehearsal'?2:1);
+  assert.equal(env.GITHUB_WORKFLOW_REF,CONTROLLER+'/.github/workflows/'+(mode==='rehearsal'?'web-prod-current-master-repro.yml':'firebase-release.yml')+'@refs/heads/master');
   assert.equal(env.GITHUB_WORKFLOW_SHA,env.GITHUB_SHA);
   assert.equal(env.EXPECTED_CONTROLLER_SHA,env.GITHUB_SHA);
-  assert.equal(env.CONFIRMATION,'REHEARSE EXACT ROTEIVA WEB PROD NO DEPLOY');
+  assert.equal(env.CONFIRMATION,mode==='rehearsal'?'REHEARSE EXACT ROTEIVA WEB PROD NO DEPLOY':'VERIFICAR FIREBASE PROD SEM PUBLICAR');
   assert.ok(!env.CLOUDFLARE_API_TOKEN&&!env.GOOGLE_APPLICATION_CREDENTIALS&&!env.ACTIONS_ID_TOKEN_REQUEST_TOKEN);
   assert.equal(process.platform,'linux');
   assert.ok(env.RUNNER_TEMP&&env.SOURCE_READ_TOKEN&&process.getuid()>0&&process.getgid()>0);
@@ -226,16 +228,19 @@ async function run(){
       checked('scoped-partition');
       const {receipt:partition}=releasePartitionFromFullStage(stage,{target:'prod',profile,sourceSha:sha,reviewedAggregate:verified.core.sha256});
       const digest={manifestSha256:verified.manifestSha256, files:verified.files, partition};
+      const extra=inspect?.({stage,sha,admission,verified,digest});
       checked('stage-cleanup');
       rmSync(source,{recursive:true,force:true});rmSync(cache,{recursive:true,force:true});
-      return digest;
+      return {digest,extra};
     };
-    const first=compile('a'), second=compile('b');
+    const first=compile('a');
+    const second=builds===2?compile('b'):first;
     mark('independent-byte-parity');
-    const verified=compareRecurringBuilds(first,second);
+    const verified=compareRecurringBuilds(first.digest,second.digest);
     mark('final-provenance-reread');
     const after=await verifyProdReproAdmission(args);
     assert.deepEqual(after,admission);
+    if(!emit)return {admission,verified,extra:first.extra};
     console.log('ROTEIVA_WEB_PROD_CURRENT_MASTER_REPRO_V1 '+JSON.stringify({
       schema:1,disposition:'verification-only-no-provider-authority',sourceSha:sha,controllerSha:env.GITHUB_SHA,
       sourceCiRunId:admission.sourceCiRunId,sourceCiAttempt:admission.sourceCiAttempt,sourceCiJob:admission.sourceCiJob,
@@ -244,7 +249,7 @@ async function run(){
   } finally { rmSync(temp,{recursive:true,force:true}); }
 }
 
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(error=>{
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)runIsolatedProdRepro().catch(error=>{
   const message=error instanceof SafeStageFailure||error instanceof ScopedProofReadError||['Controller master changed','Reviewed source master changed','Source master changed'].includes(error.message)||/^Private Web [a-zA-Z -]+ failed; command output suppressed$/.test(error.message)
     ||/^Public build variable read denied \(HTTP \d{3}\)\.$/.test(error.message)
     ? error.message:'Read-only production rehearsal stopped at '+phase+'; no proof emitted.';
